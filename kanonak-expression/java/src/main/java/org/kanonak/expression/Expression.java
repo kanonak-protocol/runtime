@@ -9,6 +9,7 @@ import java.util.Collections;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
@@ -32,7 +33,8 @@ import java.util.regex.PatternSyntaxException;
  * non-numeric elements, Min/Max/Average/Median on empty, a nested list in Join, an out-of-subset
  * Matches pattern, an EpochMilliseconds/EpochDays source that isn't a date-time or a date in
  * its lexical form, a UriPublisher/UriPackage/UriName ref that isn't publisher/package/name, a
- * part given to {@code concat} that is a URI segment with no value);
+ * part given to {@code concat} that is a URI segment with no value, text given to
+ * {@code normalize} that holds a lone surrogate);
  * UriPublisher, UriPackage and UriName of anything but a ref fold to absence, the empty list,
  * the spec's "undefined" for a source with no URI; predicates fail CLOSED (Equals cross-kind,
  * the ordering comparisons on non-numbers, and StartsWith on any operand but a string yield 0).
@@ -807,6 +809,134 @@ public final class Expression {
             else out.add(part.value());
         }
         return out;
+    }
+
+    // -- Normalize (1.9.0), for a host engine: the kernel leaves Normalize to the host, whose
+    //    binding evaluates its source and hands the text here --------------------------------
+
+    /** The four kinds {@code tx.NormalizeKind} names. */
+    public enum NormalizeKind {
+        TRIM_END("trim-end"), TO_UPPER("to-upper"), TO_LOWER("to-lower"), FIRST_CHAR("first-char");
+
+        private final String localName;
+
+        NormalizeKind(String localName) { this.localName = localName; }
+
+        /** The kind's local name in {@code tx.NormalizeKind}, such as {@code trim-end}. */
+        public String localName() { return localName; }
+
+        /**
+         * The kind whose local name in {@code tx.NormalizeKind} is {@code localName}.
+         *
+         * @throws ExpressionError when it is none of {@code trim-end}, {@code to-upper},
+         *     {@code to-lower} or {@code first-char}
+         */
+        public static NormalizeKind of(String localName) {
+            for (NormalizeKind kind : values()) if (kind.localName.equals(localName)) return kind;
+            throw err("Normalize: unknown kind " + (localName == null ? "null" : "\"" + localName + "\"")
+                + ", which is one of trim-end, to-upper, to-lower or first-char");
+        }
+    }
+
+    /**
+     * The code points with Unicode's {@code White_Space} property, every one in the BMP. Never
+     * Java's own trim: {@code String.strip} reads {@code Character.isWhitespace}, which leaves
+     * U+0085, U+00A0, U+2007 and U+202F, and strips U+001C to U+001F.
+     */
+    private static final Set<Character> WHITE_SPACE = Set.of(
+        '\u0009', '\n', '\u000B', '\u000C', '\r', '\u0020', '\u0085', '\u00A0', '\u1680',
+        '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200A',
+        '\u2028', '\u2029', '\u202F', '\u205F', '\u3000');
+
+    /** The Word_Break MidLetter, MidNumLet and Single_Quote code points, which are Case_Ignorable whatever their category. */
+    private static final Set<Integer> WORD_BREAK_CASE_IGNORABLE = Set.of(
+        0x0027, 0x002E, 0x003A, 0x00B7, 0x0387, 0x055F, 0x05F4, 0x2018, 0x2019, 0x2024, 0x2027,
+        0xFE13, 0xFE52, 0xFE55, 0xFF07, 0xFF0E, 0xFF1A);
+
+    private static final char CAPITAL_SIGMA = '\u03A3';
+
+    /**
+     * {@code Normalize}'s value for {@code text}, as every port gives it:
+     * <ul>
+     *   <li>{@code TRIM_END} strips trailing code points with Unicode's {@code White_Space} property;</li>
+     *   <li>{@code TO_UPPER} and {@code TO_LOWER} are Unicode's full default case mappings, with no
+     *       locale, {@code TO_LOWER} with {@code Final_Sigma}, so {@code ß} uppercases to {@code SS}
+     *       and a word-final {@code Σ} lowercases to {@code ς};</li>
+     *   <li>{@code FIRST_CHAR} is the first code point, or the empty text.</li>
+     * </ul>
+     *
+     * <p>For a host engine that evaluates {@code Normalize} over its own value domain: it calls
+     * this rather than a language's own string functions, which each read a character, a case
+     * and whitespace their own way.
+     *
+     * @throws ExpressionError when {@code text} holds a lone surrogate, which isn't well-formed Unicode
+     */
+    public static String normalize(String text, NormalizeKind kind) {
+        if (!isWellFormedUnicode(text)) {
+            throw err("Normalize requires well-formed Unicode text, and it holds a lone surrogate");
+        }
+        return switch (kind) {
+            case TRIM_END -> trimEnd(text);
+            case TO_UPPER -> text.toUpperCase(Locale.ROOT);
+            case TO_LOWER -> toLowerWithFinalSigma(text);
+            case FIRST_CHAR -> text.isEmpty() ? "" : text.substring(0, Character.charCount(text.codePointAt(0)));
+        };
+    }
+
+    private static String trimEnd(String text) {
+        // Every White_Space code point is in the BMP, so one code unit is one code point here.
+        int end = text.length();
+        while (end > 0 && WHITE_SPACE.contains(text.charAt(end - 1))) end--;
+        return text.substring(0, end);
+    }
+
+    /**
+     * Java's own Final_Sigma reads word boundaries rather than Case_Ignorable, so {@code "Α1Σ"}
+     * gives {@code ς} there. So each {@code Σ} is decided here, and the text between lowercases
+     * with {@code Locale.ROOT}, where no other condition of SpecialCasing applies.
+     */
+    private static String toLowerWithFinalSigma(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        int from = 0;
+        for (int sigma = text.indexOf(CAPITAL_SIGMA); sigma >= 0; sigma = text.indexOf(CAPITAL_SIGMA, from)) {
+            out.append(text.substring(from, sigma).toLowerCase(Locale.ROOT));
+            out.append(casedBefore(text, sigma) && !casedAfter(text, sigma + 1) ? '\u03C2' : '\u03C3');
+            from = sigma + 1;
+        }
+        return out.append(text.substring(from).toLowerCase(Locale.ROOT)).toString();
+    }
+
+    // A code point both cased and case-ignorable, such as U+02B0, is skipped as case-ignorable, as
+    // ICU, CPython and every other port read it, so the first code point that isn't decides.
+    private static boolean casedBefore(String text, int end) {
+        for (int i = end; i > 0; ) {
+            int c = text.codePointBefore(i);
+            if (!isCaseIgnorable(c)) return isCased(c);
+            i -= Character.charCount(c);
+        }
+        return false;
+    }
+
+    private static boolean casedAfter(String text, int start) {
+        for (int i = start; i < text.length(); ) {
+            int c = text.codePointAt(i);
+            if (!isCaseIgnorable(c)) return isCased(c);
+            i += Character.charCount(c);
+        }
+        return false;
+    }
+
+    /** Java's isLowerCase and isUpperCase read Other_Lowercase and Other_Uppercase too, as Cased does. */
+    private static boolean isCased(int c) {
+        return Character.isLowerCase(c) || Character.isUpperCase(c) || Character.isTitleCase(c);
+    }
+
+    private static boolean isCaseIgnorable(int c) {
+        return switch (Character.getType(c)) {
+            case Character.NON_SPACING_MARK, Character.ENCLOSING_MARK, Character.FORMAT,
+                Character.MODIFIER_LETTER, Character.MODIFIER_SYMBOL -> true;
+            default -> WORD_BREAK_CASE_IGNORABLE.contains(c);
+        };
     }
 
     // -- ordered comparisons (unchanged from v1) ------------------------------

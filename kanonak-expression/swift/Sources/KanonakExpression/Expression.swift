@@ -17,7 +17,8 @@
 // in Join, an out-of-subset Matches pattern, an `EpochMilliseconds`/`EpochDays`
 // source that isn't a date-time or a date in its lexical form, a
 // `UriPublisher`/`UriPackage`/`UriName` ref that isn't `publisher/package/name`,
-// a part given to `concat` that is a URI segment with no value);
+// a part given to `concat` that is a URI segment with no value, a
+// `NormalizeKind` named by text that isn't one of the four);
 // predicates fail CLOSED (`Equals` cross-kind, the ordering comparisons on
 // non-numbers, and `StartsWith` on any operand but a string yield `0`).
 // `UriPublisher`, `UriPackage` and `UriName` of anything but a ref fold to
@@ -980,6 +981,110 @@ public func concat(_ parts: [ConcatPart]) throws -> [EvalValue] {
         out.append(contentsOf: items)
     }
     return out
+}
+
+// MARK: - Normalize (1.9.0), for a host engine
+
+// The kernel leaves `Normalize` to the host, whose binding evaluates its source
+// and hands the text here.
+
+/// The four kinds `tx.NormalizeKind` names: `trim-end`, `to-upper`, `to-lower`
+/// and `first-char`.
+public enum NormalizeKind {
+    case trimEnd
+    case toUpper
+    case toLower
+    case firstChar
+
+    /// A kind by its local name; any other name throws `ExpressionError`.
+    public init(named name: String) throws {
+        guard let kind = normalizeKinds[name] else {
+            throw ExpressionError(
+                "Normalize: unknown kind \"\(name)\", which is one of trim-end, to-upper, to-lower or first-char"
+            )
+        }
+        self = kind
+    }
+}
+
+private let normalizeKinds: [String: NormalizeKind] = [
+    "trim-end": .trimEnd,
+    "to-upper": .toUpper,
+    "to-lower": .toLower,
+    "first-char": .firstChar,
+]
+
+/// The code points with Unicode's `White_Space` property. Never a language's
+/// own trim, since each strips its own set: JavaScript's `\s` holds U+FEFF,
+/// which isn't `White_Space`.
+private let whiteSpace: Set<UInt32> = [
+    0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680,
+    0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+    0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+]
+
+private let capitalSigma: Unicode.Scalar = "\u{03A3}"
+private let finalSigma: Unicode.Scalar = "\u{03C2}"
+
+/// `Normalize`'s value for `text`, as every port gives it:
+/// - `trimEnd` strips trailing code points with Unicode's `White_Space` property;
+/// - `toUpper` and `toLower` are Unicode's full default case mappings, with no
+///   locale, `toLower` with `Final_Sigma`, so `ß` uppercases to `SS` and a
+///   word-final `Σ` lowercases to `ς`;
+/// - `firstChar` is the first code point, or the empty text.
+///
+/// A Swift string is always well-formed Unicode, and a kind that isn't one of
+/// the four is refused where it is named, so nothing here throws. For a host
+/// engine that evaluates `Normalize` over its own value domain: it calls this
+/// rather than a language's own string functions, which each read a
+/// character, a case and whitespace their own way.
+public func normalize(_ text: String, _ kind: NormalizeKind) -> String {
+    switch kind {
+    case .trimEnd:
+        let scalars = text.unicodeScalars
+        var end = scalars.endIndex
+        while end > scalars.startIndex {
+            let before = scalars.index(before: end)
+            guard whiteSpace.contains(scalars[before].value) else { break }
+            end = before
+        }
+        return String(scalars[..<end])
+    // Swift's own uppercase mapping is Unicode's full default with no locale.
+    case .toUpper:
+        return text.uppercased()
+    case .toLower:
+        return lowercasedWithFinalSigma(text)
+    case .firstChar:
+        return text.unicodeScalars.first.map { String($0) } ?? ""
+    }
+}
+
+// Swift's `lowercased()` gives `σ` for every `Σ`, so `Final_Sigma` is applied
+// here, per scalar.
+private func lowercasedWithFinalSigma(_ text: String) -> String {
+    let scalars = Array(text.unicodeScalars)
+    var out = String.UnicodeScalarView()
+    for (i, scalar) in scalars.enumerated() {
+        if scalar == capitalSigma && isWordFinal(scalars, i) {
+            out.append(finalSigma)
+        } else {
+            out.append(contentsOf: scalar.properties.lowercaseMapping.unicodeScalars)
+        }
+    }
+    return String(out)
+}
+
+/// `Final_Sigma` (Unicode section 3.13, Table 3-17): a cased code point comes
+/// before `i` and none after it, skipping case-ignorable ones either way.
+private func isWordFinal(_ scalars: [Unicode.Scalar], _ i: Int) -> Bool {
+    casedPastIgnorables(scalars[..<i].reversed()) && !casedPastIgnorables(scalars[(i + 1)...])
+}
+
+private func casedPastIgnorables<S: Sequence>(_ scalars: S) -> Bool where S.Element == Unicode.Scalar {
+    for scalar in scalars where !scalar.properties.isCaseIgnorable {
+        return scalar.properties.isCased
+    }
+    return false
 }
 
 // MARK: - Ordered comparisons (unchanged from v1)

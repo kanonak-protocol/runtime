@@ -6,7 +6,7 @@
 //! Values (numbers, strings, arrays, `{"ref": …}` objects); vectors with a
 //! `trace` assert the verdict tree structurally. Then the alignment vectors,
 //! and the public surface beside `evaluate` (`expression-surface-vectors.json`:
-//! `evaluates`, `matches` and `concat`).
+//! `evaluates`, `matches`, `concat` and `normalize`).
 
 use kanonak_expression::*;
 use serde_json::Value as J;
@@ -311,8 +311,8 @@ fn expression_vectors() {
 }
 
 /// The public surface beside `evaluate`: `evaluates(type_uri)`,
-/// `matches(input, pattern)`, `MatchesPattern::new(pattern)` and
-/// `concat(parts)`. Then a cross-check of
+/// `matches(input, pattern)`, `MatchesPattern::new(pattern)`,
+/// `concat(parts)` and `normalize(text, kind)`. Then a cross-check of
 /// `evaluates` against the evaluate vectors themselves: every node class they
 /// exercise is either one the kernel folds, or a leaf this harness's `resolve`
 /// answers — so a class the fold handles cannot be missing from `evaluates`.
@@ -383,6 +383,31 @@ fn run_surface_file(name: &str, exercised: &BTreeSet<String>) -> (usize, usize) 
                 Err(e) => eprintln!("FAIL [{name}/{id}] concat gave an error: {}", e.0),
             }
         }
+    }
+    for v in doc["normalize"].as_array().unwrap() {
+        let id = v["id"].as_str().unwrap();
+        let expected = v["expected"].as_str().unwrap();
+        match v["kind"].as_str().unwrap().parse::<NormalizeKind>() {
+            Ok(kind) => {
+                let got = normalize(v["text"].as_str().unwrap(), kind);
+                if got == expected {
+                    pass += 1;
+                } else {
+                    fail += 1;
+                    eprintln!("FAIL [{name}/{id}] normalize gave {got:?}");
+                }
+            }
+            Err(e) => {
+                fail += 1;
+                eprintln!("FAIL [{name}/{id}] normalize's kind was refused: {}", e.0);
+            }
+        }
+    }
+    if "trim".parse::<NormalizeKind>().is_err() {
+        pass += 1;
+    } else {
+        fail += 1;
+        eprintln!("FAIL [{name}/normalize-refuses-an-unknown-kind] \"trim\" parsed as a NormalizeKind");
     }
     for typ in exercised {
         if typ == VARREF || typ == PROPERTY_READ || evaluates(typ) {

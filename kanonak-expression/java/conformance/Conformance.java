@@ -18,8 +18,8 @@ import org.kanonak.expression.Expression.Ref;
  * evaluate AND explain and their values must agree; env bindings and expected are Values
  * (numbers, strings, arrays, {"ref": ...} objects); vectors with a trace assert the verdict
  * tree structurally. Then the alignment vectors, and the public surface beside evaluate
- * (expression-surface-vectors.json: evaluates + matches + concat, cross-checked against the node
- * classes the evaluate vectors exercise).
+ * (expression-surface-vectors.json: evaluates + matches + concat + normalize, cross-checked
+ * against the node classes the evaluate vectors exercise).
  */
 public final class Conformance {
     /** The harness's own leaves: the node classes {@link #resolve} answers. */
@@ -394,7 +394,7 @@ public final class Conformance {
     }
 
     /** The public surface beside evaluate: {@code evaluates(typeUri)}, {@code matches(input, pattern)},
-     *  {@code compileMatches(pattern)} and {@code concat(parts)}.
+     *  {@code compileMatches(pattern)}, {@code concat(parts)} and {@code normalize(text, kind)}.
      *  Then a cross-check of evaluates against the evaluate vectors themselves: every node class they
      *  exercise is either one the kernel folds, or a leaf this harness's resolve answers — so a class
      *  the fold handles cannot be missing from evaluates. Returns the failure count. */
@@ -443,6 +443,29 @@ public final class Conformance {
                 : error == null && deepEqual(got, valueOf(v.get("expected")));
             if (ok) pass++;
             else { fail++; System.out.println("  FAIL [" + name + "/" + v.get("id") + "] concat gave " + (error != null ? error : got)); }
+        }
+        for (Object o : (List<Object>) doc.get("normalize")) {
+            Map<String, Object> v = (Map<String, Object>) o;
+            String got;
+            try { got = Expression.normalize((String) v.get("text"), Expression.NormalizeKind.of((String) v.get("kind"))); }
+            catch (RuntimeException e) { got = e.getClass().getSimpleName() + ": " + e.getMessage(); }
+            if (v.get("expected").equals(got)) pass++;
+            else { fail++; System.out.println("  FAIL [" + name + "/" + v.get("id") + "] normalize gave " + got); }
+        }
+        // A lone surrogate can't be written in JSON that every port's parser reads alike, so it is pinned here.
+        for (String[] lone : new String[][] {{"a-lone-high-surrogate", "a\uD800"}, {"a-lone-low-surrogate", "\uDC00b"}}) {
+            boolean refused = false;
+            try { Expression.normalize(lone[1], Expression.NormalizeKind.TO_UPPER); }
+            catch (ExpressionError e) { refused = true; }
+            if (refused) pass++;
+            else { fail++; System.out.println("  FAIL [" + name + "/normalize-refuses-" + lone[0] + "] normalize took text holding a lone surrogate"); }
+        }
+        for (String kind : new String[] {"trim-start", "TRIM_END"}) {
+            boolean refused = false;
+            try { Expression.NormalizeKind.of(kind); }
+            catch (ExpressionError e) { refused = true; }
+            if (refused) pass++;
+            else { fail++; System.out.println("  FAIL [" + name + "/normalize-refuses-kind-" + kind + "] NormalizeKind.of took a kind tx.NormalizeKind doesn't name"); }
         }
         for (String type : new java.util.LinkedHashSet<>(exercised)) {
             if (VARREF.equals(type) || PROPERTY_READ.equals(type) || Expression.evaluates(type)) pass++;

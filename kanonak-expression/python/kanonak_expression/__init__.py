@@ -17,7 +17,8 @@ aggregate over non-numeric elements, Min/Max/Average/Median on empty, a nested l
 in Join, an out-of-subset Matches pattern, an EpochMilliseconds/EpochDays
 source that isn't a date-time or a date in its lexical form, a
 UriPublisher/UriPackage/UriName ref that isn't ``publisher/package/name``, a
-part given to ``concat`` that is a URI segment with no value);
+part given to ``concat`` that is a URI segment with no value, text given to
+``normalize`` that holds a lone surrogate or a kind that isn't one of its four);
 predicates fail CLOSED (``Equals`` cross-kind, the ordering comparisons on
 non-numbers, and ``StartsWith`` on any operand but a well-formed string yield
 ``0.0``). UriPublisher, UriPackage and UriName of anything but a ref fold to
@@ -61,6 +62,7 @@ __all__ = [
     "ExprNode",
     "ExpressionError",
     "Frames",
+    "NormalizeKind",
     "Ref",
     "Resolve",
     "ResolveRef",
@@ -78,6 +80,7 @@ __all__ = [
     "explain",
     "matches",
     "name_based_uuid",
+    "normalize",
     "starts_with",
     "uri_segments",
     "validate_matches_pattern",
@@ -938,6 +941,55 @@ def concat(parts: Sequence[ConcatPart]) -> List[Value]:
         else:
             out.append(value)
     return out
+
+
+# ---------------------------------------------------------------------------
+# Normalize (1.9.0), for a host engine: the kernel leaves ``Normalize`` to the
+# host, whose binding evaluates its source and hands the text here.
+# ---------------------------------------------------------------------------
+
+NormalizeKind = Literal["trim-end", "to-upper", "to-lower", "first-char"]
+"""The four kinds ``tx.NormalizeKind`` names, by their local names."""
+
+_NORMALIZE_KINDS: FrozenSet[str] = frozenset(("trim-end", "to-upper", "to-lower", "first-char"))
+
+# The code points with Unicode's ``White_Space`` property. Never Python's own
+# ``str.rstrip()``, whose whitespace holds U+001C-001F, which aren't White_Space.
+_WHITE_SPACE = (
+    "\u0009\u000a\u000b\u000c\u000d\u0020\u0085\u00a0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+
+
+def normalize(text: str, kind: NormalizeKind) -> str:
+    """``Normalize``'s value for ``text``, as every port gives it:
+
+    - ``trim-end`` strips trailing code points with Unicode's ``White_Space`` property;
+    - ``to-upper`` and ``to-lower`` are Unicode's full default case mappings,
+      with no locale, ``to-lower`` with ``Final_Sigma``, so ``ß`` uppercases to
+      ``SS`` and a word-final ``Σ`` lowercases to ``ς``;
+    - ``first-char`` is the first code point, or the empty text.
+
+    Text holding a lone surrogate isn't well-formed Unicode and is an
+    :class:`ExpressionError`, as is a kind that isn't one of the four. For a
+    host engine that evaluates ``Normalize`` over its own value domain: it calls
+    this rather than a language's own string functions, which each read a
+    character, a case and whitespace their own way."""
+    if kind not in _NORMALIZE_KINDS:
+        raise ExpressionError(
+            f"Normalize: unknown kind {kind!r}, which is one of trim-end, to-upper, to-lower or first-char"
+        )
+    if not _is_well_formed_unicode(text):
+        raise ExpressionError("Normalize requires well-formed Unicode text, and it holds a lone surrogate")
+    if kind == "trim-end":
+        return text.rstrip(_WHITE_SPACE)
+    # Python's own case mappings are Unicode's full defaults with no locale, ``Final_Sigma`` included.
+    if kind == "to-upper":
+        return text.upper()
+    if kind == "to-lower":
+        return text.lower()
+    return text[:1]
 
 
 # ---------------------------------------------------------------------------

@@ -115,7 +115,8 @@ The v2 extension splits by role:
   isn't a date-time or a date in its lexical form, or whose count passes
   2^53 - 1, a `UriPublisher`, `UriPackage` or `UriName` ref that isn't
   `publisher/package/name`, a part given to `concat` that is a URI segment
-  with no value — all raise, never coerce.
+  with no value, text given to `normalize` that holds a lone surrogate or a
+  kind that isn't one of its four — all raise, never coerce.
 - **Predicates fail CLOSED.** `Equals` on any cross-kind pair (a URI is never
   equal to the string spelling of it; lists are containers, never equal), the
   ordering comparisons (`GreaterThan` et al.) on non-numeric operands, and
@@ -181,7 +182,7 @@ the literals: the node classes the kernel folds itself. It is false for
 everything `evaluate` hands to the caller's `resolve`: a binding (`VarRef`;
 the kernel binds only its own iterators' loop variables), a graph read
 (`PropertyRead`), a domain leaf, and an expression class only a host engine
-implements (`Let`, `When`, `Concat`, `Fallback`, `Traverse`, `DistinctBy`, the
+implements (`Let`, `When`, `Concat`, `Normalize`, `Fallback`, `Traverse`, `DistinctBy`, the
 host kinds `IsBoolean` and `IsEmbedded`, `UriVersion` and `SubjectUri`, …). A host that compiles authored
 expressions checks each tree against it — every node either `evaluates`, or
 is a leaf the host resolves — instead of probing `evaluate` class by class.
@@ -436,6 +437,36 @@ it: "a part that yields a list adds its elements". So a host's binding answers
   a value, say so as the spec does: `When` (`IsSet` of it) to make it optional
   on purpose, or a `Fallback`, and a host refuses a missing value it can name.
 
+## Normalize, for a host engine (1.9.0)
+
+`Normalize` stays a host's: `evaluates` is false for it. `transformations`
+defines its four kinds in words that each language's string functions read
+differently, so the runtime gives a host its rule, defined once in each port.
+`normalize(text, kind)` takes the text a host evaluated the source to, and one
+of the four kinds by its local name:
+
+| Kind | Its value, in every port | Where a language's own function differs |
+|---|---|---|
+| `trim-end` | the text without its trailing code points that have Unicode's `White_Space` property | JavaScript's `\s` strips U+FEFF, which isn't `White_Space`, and leaves U+0085, which is; each language's trim has its own set |
+| `to-upper` | Unicode's full default uppercase mapping, with no locale: `ß` gives `SS` | Go's `strings.ToUpper` and .NET's `ToUpperInvariant` map one code point to one, leaving `ß`; Java's no-argument `toUpperCase` follows the platform's locale |
+| `to-lower` | Unicode's full default lowercase mapping, with no locale and with `Final_Sigma`: a word-final `Σ` gives `ς`, and `İ` gives `i` and U+0307 | Go's `strings.ToLower` and .NET's `ToLowerInvariant` give `σ` for every `Σ` |
+| `first-char` | the first code point, or the empty text | a UTF-16 code unit is half of a character outside the BMP, and a grapheme cluster can hold several code points |
+
+- **Text holding a lone surrogate raises,** as `nameBasedUuid` refuses one:
+  it isn't well-formed Unicode, and not every port's strings can hold it.
+- **`Final_Sigma` is the one condition of Unicode's `SpecialCasing` that
+  holds in every language.** A `Σ` lowercases to `ς` when a cased letter comes
+  before it and none after it, skipping case-ignorable code points such as a
+  combining accent either way, and to `σ` otherwise. A code point that is
+  both cased and case-ignorable, such as `ʰ` U+02B0, is skipped as
+  case-ignorable, as ICU, JavaScript, Python and Rust read the rule. Java's own
+  `toLowerCase` decides by word boundaries instead, so its port applies the
+  rule itself, as the Go, .NET and Swift ports do.
+- **The case mappings are those of each port's Unicode version.** They change
+  rarely, but a letter added in a newer version of Unicode may have no mapping
+  in an older one, so the vectors hold only letters every port's version maps
+  alike.
+
 ## Ordered comparisons
 
 `IsAtLeast` / `Dominates` compare **ordered vocabulary members** — members of a
@@ -569,7 +600,10 @@ public surface:
   — `evaluates(typeUri)` for every kernel class and for the leaves and host
   classes it must refuse, `matches(input, pattern)` over the v2 `Matches`
   cases with a literal source, and `concat(parts)` (1.6.0), with each kind of
-  part, an empty one, and each URI segment with no value refused. Each port
+  part, an empty one, and each URI segment with no value refused, and
+  `normalize(text, kind)` (1.9.0), with each kind's cases where languages
+  differ. A lone surrogate can't be held alike by every port's JSON parser, so
+  each port that can hold one pins its refusal in its own runner. Each port
   also cross-checks `evaluates` against the evaluation files: every class they
   fold must report true.
 

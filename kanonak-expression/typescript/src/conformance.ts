@@ -23,6 +23,8 @@ import {
   align,
   concat,
   type ConcatPart,
+  normalize,
+  type NormalizeKind,
   evaluate,
   evaluates,
   explain,
@@ -215,6 +217,7 @@ interface SurfaceVectors {
   evaluates: { id: string; type: string; expected: boolean }[];
   matches: { id: string; input: string; pattern: string; expected?: boolean; expectError?: boolean }[];
   concat: { id: string; parts: ConcatPart[]; expected?: Value; expectError?: boolean }[];
+  normalize: { id: string; text: string; kind: NormalizeKind; expected: string }[];
 }
 
 /**
@@ -250,6 +253,21 @@ function runSurfaceFile(relPath: string, label: string, exercised: string[]): { 
     }
     if (v.expectError ? error !== undefined : error === undefined && valueEqual(got as Value, v.expected as Value)) pass++;
     else { fail++; console.error(`${label}/${v.id}: concat gave ${error ?? JSON.stringify(got)}`); }
+  }
+  for (const v of data.normalize) {
+    const got = normalize(v.text, v.kind);
+    if (got === v.expected) pass++;
+    else { fail++; console.error(`${label}/${v.id}: normalize gave ${JSON.stringify(got)}`); }
+  }
+  // A lone surrogate can't be written in JSON that every port's parser reads alike, so it is pinned here.
+  for (const [id, text] of [['a-lone-high-surrogate', 'a\ud800'], ['a-lone-low-surrogate', '\udc00b']] as const) {
+    let refused = false;
+    try { normalize(text, 'to-upper'); } catch (e) {
+      if (!(e instanceof ExpressionError)) throw e;
+      refused = true;
+    }
+    if (refused) pass++;
+    else { fail++; console.error(`${label}/normalize-refuses-${id}: normalize took text holding a lone surrogate`); }
   }
   for (const type of new Set(exercised)) {
     if (type === VARREF || type === PROPERTY_READ || evaluates(type)) pass++;

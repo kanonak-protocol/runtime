@@ -18,7 +18,8 @@
 //! `EpochMilliseconds`/`EpochDays` source that isn't a date-time or a date in
 //! its lexical form, a `UriPublisher`/`UriPackage`/`UriName` ref that isn't
 //! `publisher/package/name`, a part given to [`concat`] that is a URI segment
-//! with no value); predicates fail CLOSED
+//! with no value, a [`NormalizeKind`] named by text that isn't one of the four);
+//! predicates fail CLOSED
 //! (`Equals` cross-kind, the ordering comparisons on non-numbers, and
 //! `StartsWith` on any operand but a string yield `0.0`, never an error).
 //! `UriPublisher`, `UriPackage` and `UriName` of anything but a ref fold to
@@ -1254,6 +1255,71 @@ pub fn concat(parts: Vec<ConcatPart>) -> Result<Vec<EvalValue>, ExpressionError>
         }
     }
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// Normalize (1.9.0), for a host engine: the kernel leaves `Normalize` to the
+// host, whose binding evaluates its source and hands the text here.
+// ---------------------------------------------------------------------------
+
+/// The four kinds `tx.NormalizeKind` names: `trim-end`, `to-upper`, `to-lower`
+/// and `first-char`, by their local names when parsed from text.
+// Non-exhaustive, so a kind the protocol adds later is an addition, not a break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NormalizeKind {
+    TrimEnd,
+    ToUpper,
+    ToLower,
+    FirstChar,
+}
+
+impl std::str::FromStr for NormalizeKind {
+    type Err = ExpressionError;
+
+    /// A kind by its local name; any other name is an [`ExpressionError`].
+    fn from_str(name: &str) -> Result<Self, ExpressionError> {
+        match name {
+            "trim-end" => Ok(NormalizeKind::TrimEnd),
+            "to-upper" => Ok(NormalizeKind::ToUpper),
+            "to-lower" => Ok(NormalizeKind::ToLower),
+            "first-char" => Ok(NormalizeKind::FirstChar),
+            _ => err(format!(
+                "Normalize: unknown kind {name:?}, which is one of trim-end, to-upper, to-lower or first-char"
+            )),
+        }
+    }
+}
+
+/// The code points with Unicode's `White_Space` property. Never a language's
+/// own trim, since each strips its own set: JavaScript's `\s` holds U+FEFF,
+/// which isn't `White_Space`.
+const WHITE_SPACE: [char; 25] = [
+    '\u{09}', '\u{0a}', '\u{0b}', '\u{0c}', '\u{0d}', '\u{20}', '\u{85}', '\u{a0}', '\u{1680}',
+    '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}', '\u{2004}', '\u{2005}', '\u{2006}', '\u{2007}',
+    '\u{2008}', '\u{2009}', '\u{200a}', '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}', '\u{3000}',
+];
+
+/// `Normalize`'s value for `text`, as every port gives it:
+/// - `TrimEnd` strips trailing code points with Unicode's `White_Space` property;
+/// - `ToUpper` and `ToLower` are Unicode's full default case mappings, with no
+///   locale, `ToLower` with `Final_Sigma`, so `ß` uppercases to `SS` and a
+///   word-final `Σ` lowercases to `ς`;
+/// - `FirstChar` is the first code point, or the empty text.
+///
+/// A Rust string is always well-formed Unicode, and a kind that isn't one of
+/// the four is refused where it is parsed, so nothing here raises. For a host
+/// engine that evaluates `Normalize` over its own value domain: it calls this
+/// rather than a language's own string functions, which each read a
+/// character, a case and whitespace their own way.
+pub fn normalize(text: &str, kind: NormalizeKind) -> String {
+    match kind {
+        NormalizeKind::TrimEnd => text.trim_end_matches(|c| WHITE_SPACE.contains(&c)).to_string(),
+        // Rust's own case mappings are Unicode's full defaults with no locale, `Final_Sigma` included.
+        NormalizeKind::ToUpper => text.to_uppercase(),
+        NormalizeKind::ToLower => text.to_lowercase(),
+        NormalizeKind::FirstChar => text.chars().next().map(String::from).unwrap_or_default(),
+    }
 }
 
 // ---------------------------------------------------------------------------

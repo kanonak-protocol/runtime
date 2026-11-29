@@ -1,6 +1,6 @@
 {
   "expressionRuntimeVersion": "2",
-  "description": "The public surface every port exposes beside evaluate (runtime 1.1.0). `evaluates` pins evaluates(typeUri): true exactly for the node classes the kernel folds itself (operators and literals); false for a binding (VarRef), a graph read (PropertyRead), a domain leaf, and an expression class only a host engine implements - a host checks an authored tree against it instead of probing evaluate. `matches` pins matches(input, pattern): the pinned RE2-compatible XSD-regex subset under fn:matches semantics, exactly as tx.Matches evaluates it (the cases are the v2 Matches vectors with a literal source); expectError marks a pattern outside the subset, which is a loud error. `concat` pins concat(parts) (1.6.0): a `Concat`'s parts, each its node type and the value a host evaluated it to, in order as one list. A list part adds its elements, one level, any other value adds itself, and an empty list adds nothing; a UriPublisher, UriPackage or UriName part with no value (the empty list) is a loud error (expectError). The kernel leaves `Concat` itself to a host (`evaluates-not-Concat`), whose binding evaluates each part and calls concat.",
+  "description": "The public surface every port exposes beside evaluate (runtime 1.1.0). `evaluates` pins evaluates(typeUri): true exactly for the node classes the kernel folds itself (operators and literals); false for a binding (VarRef), a graph read (PropertyRead), a domain leaf, and an expression class only a host engine implements - a host checks an authored tree against it instead of probing evaluate. `matches` pins matches(input, pattern): the pinned RE2-compatible XSD-regex subset under fn:matches semantics, exactly as tx.Matches evaluates it (the cases are the v2 Matches vectors with a literal source); expectError marks a pattern outside the subset, which is a loud error. `concat` pins concat(parts) (1.6.0): a `Concat`'s parts, each its node type and the value a host evaluated it to, in order as one list. A list part adds its elements, one level, any other value adds itself, and an empty list adds nothing; a UriPublisher, UriPackage or UriName part with no value (the empty list) is a loud error (expectError). The kernel leaves `Concat` itself to a host (`evaluates-not-Concat`), whose binding evaluates each part and calls concat. `normalize` pins normalize(text, kind) (1.9.0): a `Normalize`'s value for the text a host evaluated its source to. trim-end strips trailing code points with Unicode's White_Space property; to-upper and to-lower are Unicode's full default case mappings with no locale, to-lower with Final_Sigma; first-char is the first code point, or the empty text. Text holding a lone surrogate is a loud error, which JSON can't hold alike in every parser, so each port's runner pins it. The kernel leaves `Normalize` itself to a host, whose binding evaluates its source and calls normalize.",
   "evaluates": [
     {
       "id": "evaluates-tx-IntegerLiteral",
@@ -346,6 +346,12 @@
     {
       "id": "evaluates-not-Concat",
       "type": "kanonak.org/transformations/Concat",
+      "expected": false,
+      "description": "not a kernel operator"
+    },
+    {
+      "id": "evaluates-not-Normalize",
+      "type": "kanonak.org/transformations/Normalize",
       "expected": false,
       "description": "not a kernel operator"
     },
@@ -765,6 +771,265 @@
         }
       ],
       "expectError": true
+    }
+  ],
+  "normalize": [
+    {
+      "id": "normalize-trim-end-ascii-whitespace",
+      "text": "abc  \t\n",
+      "kind": "trim-end",
+      "expected": "abc"
+    },
+    {
+      "id": "normalize-trim-end-keeps-leading-and-inner",
+      "text": " a b ",
+      "kind": "trim-end",
+      "expected": " a b"
+    },
+    {
+      "id": "normalize-trim-end-ideographic-space",
+      "description": "U+3000 IDEOGRAPHIC SPACE is White_Space",
+      "text": "abc　",
+      "kind": "trim-end",
+      "expected": "abc"
+    },
+    {
+      "id": "normalize-trim-end-no-break-space",
+      "description": "U+00A0 NO-BREAK SPACE is White_Space",
+      "text": "abc ",
+      "kind": "trim-end",
+      "expected": "abc"
+    },
+    {
+      "id": "normalize-trim-end-next-line",
+      "description": "U+0085 NEXT LINE is White_Space, though some languages' trims leave it",
+      "text": "abc",
+      "kind": "trim-end",
+      "expected": "abc"
+    },
+    {
+      "id": "normalize-trim-end-keeps-byte-order-mark",
+      "description": "U+FEFF ZERO WIDTH NO-BREAK SPACE is not White_Space, though some languages' trims strip it",
+      "text": "abc﻿",
+      "kind": "trim-end",
+      "expected": "abc﻿"
+    },
+    {
+      "id": "normalize-trim-end-all-whitespace",
+      "text": "   ",
+      "kind": "trim-end",
+      "expected": ""
+    },
+    {
+      "id": "normalize-trim-end-empty",
+      "text": "",
+      "kind": "trim-end",
+      "expected": ""
+    },
+    {
+      "id": "normalize-to-upper-sharp-s",
+      "description": "U+00DF uppercases to two letters, SS, by SpecialCasing",
+      "text": "straße",
+      "kind": "to-upper",
+      "expected": "STRASSE"
+    },
+    {
+      "id": "normalize-to-upper-ligature",
+      "description": "U+FB01 LATIN SMALL LIGATURE FI uppercases to FI",
+      "text": "ﬁx",
+      "kind": "to-upper",
+      "expected": "FIX"
+    },
+    {
+      "id": "normalize-to-upper-no-locale",
+      "description": "no Turkish dotted capital I",
+      "text": "i",
+      "kind": "to-upper",
+      "expected": "I"
+    },
+    {
+      "id": "normalize-to-upper-digraph",
+      "description": "U+01C6 uppercases to U+01C4, not its titlecase U+01C5",
+      "text": "ǆ",
+      "kind": "to-upper",
+      "expected": "Ǆ"
+    },
+    {
+      "id": "normalize-to-upper-empty",
+      "text": "",
+      "kind": "to-upper",
+      "expected": ""
+    },
+    {
+      "id": "normalize-to-lower-dotted-capital-i",
+      "description": "U+0130 lowercases to i and U+0307 COMBINING DOT ABOVE, with no locale",
+      "text": "İ",
+      "kind": "to-lower",
+      "expected": "i̇"
+    },
+    {
+      "id": "normalize-to-lower-no-locale",
+      "description": "no Turkish dotless i",
+      "text": "I",
+      "kind": "to-lower",
+      "expected": "i"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma",
+      "description": "a word-final capital sigma lowercases to U+03C2 FINAL SIGMA",
+      "text": "ΟΔΟΣ",
+      "kind": "to-lower",
+      "expected": "οδος"
+    },
+    {
+      "id": "normalize-to-lower-medial-sigma",
+      "description": "a sigma followed by a letter lowercases to U+03C3",
+      "text": "ΣΑ",
+      "kind": "to-lower",
+      "expected": "σα"
+    },
+    {
+      "id": "normalize-to-lower-lone-sigma",
+      "description": "Final_Sigma needs a cased letter before the sigma",
+      "text": "Σ",
+      "kind": "to-lower",
+      "expected": "σ"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-punctuation",
+      "text": "ΑΣ ΒΣ.",
+      "kind": "to-lower",
+      "expected": "ας βς."
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-a-combining-mark",
+      "description": "U+0301 is case-ignorable, so the sigma is still word-final",
+      "text": "ΑΣ́",
+      "kind": "to-lower",
+      "expected": "ας́"
+    },
+    {
+      "id": "normalize-to-lower-sigma-before-a-full-stop-and-a-letter",
+      "description": "a full stop is case-ignorable, so the letter after it makes the sigma medial",
+      "text": "ΑΣ.Β",
+      "kind": "to-lower",
+      "expected": "ασ.β"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-after-a-combining-mark",
+      "description": "the case-ignorable U+0301 is skipped back to the cased letter before it",
+      "text": "ΆΣ",
+      "kind": "to-lower",
+      "expected": "άς"
+    },
+    {
+      "id": "normalize-to-lower-sigma-after-a-digit",
+      "description": "a digit is not cased, so nothing cased comes before the sigma",
+      "text": "1Σ",
+      "kind": "to-lower",
+      "expected": "1σ"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-a-digit",
+      "description": "a digit is neither cased nor case-ignorable, so the sigma ends its word",
+      "text": "ΑΣ1",
+      "kind": "to-lower",
+      "expected": "ας1"
+    },
+    {
+      "id": "normalize-to-lower-sigma-after-a-digit-after-a-letter",
+      "description": "a digit stops the search back: no cased letter comes before the sigma past only case-ignorables",
+      "text": "Α1Σ",
+      "kind": "to-lower",
+      "expected": "α1σ"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-a-digit-and-a-letter",
+      "description": "a digit stops the search forward, so the letter after it doesn't make the sigma medial",
+      "text": "ΑΣ1Β",
+      "kind": "to-lower",
+      "expected": "ας1β"
+    },
+    {
+      "id": "normalize-to-lower-sigma-before-a-colon-and-a-letter",
+      "description": "a colon is case-ignorable (Word_Break MidLetter), so the letter after it makes the sigma medial",
+      "text": "ΑΣ:Β",
+      "kind": "to-lower",
+      "expected": "ασ:β"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-after-a-middle-dot",
+      "description": "U+00B7 is case-ignorable, so the a before it counts",
+      "text": "a·Σ",
+      "kind": "to-lower",
+      "expected": "a·ς"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-a-cased-ignorable",
+      "description": "U+02B0 is both cased and case-ignorable, and is skipped as case-ignorable, as ICU, JavaScript, Python and Rust skip it",
+      "text": "ΑΣʰ",
+      "kind": "to-lower",
+      "expected": "αςʰ"
+    },
+    {
+      "id": "normalize-to-lower-sigma-after-a-cased-ignorable",
+      "description": "U+02B0 is skipped as case-ignorable, so nothing cased comes before the sigma",
+      "text": "ʰΣ",
+      "kind": "to-lower",
+      "expected": "ʰσ"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-ypogegrammeni",
+      "description": "U+0345 is both cased and case-ignorable, and is skipped",
+      "text": "ΑΣͅ",
+      "kind": "to-lower",
+      "expected": "αςͅ"
+    },
+    {
+      "id": "normalize-to-lower-digraph",
+      "description": "the titlecase digraph U+01C5 lowercases to U+01C6",
+      "text": "ǅ",
+      "kind": "to-lower",
+      "expected": "ǆ"
+    },
+    {
+      "id": "normalize-to-lower-empty",
+      "text": "",
+      "kind": "to-lower",
+      "expected": ""
+    },
+    {
+      "id": "normalize-first-char",
+      "text": "abc",
+      "kind": "first-char",
+      "expected": "a"
+    },
+    {
+      "id": "normalize-first-char-empty",
+      "text": "",
+      "kind": "first-char",
+      "expected": ""
+    },
+    {
+      "id": "normalize-first-char-precomposed",
+      "description": "U+00E9 is one code point",
+      "text": "éx",
+      "kind": "first-char",
+      "expected": "é"
+    },
+    {
+      "id": "normalize-first-char-is-a-code-point-not-a-grapheme",
+      "description": "e and U+0301 COMBINING ACUTE ACCENT are two code points",
+      "text": "éx",
+      "kind": "first-char",
+      "expected": "e"
+    },
+    {
+      "id": "normalize-first-char-outside-the-bmp",
+      "description": "U+1F600, a surrogate pair in UTF-16 hosts, is one code point",
+      "text": "😀x",
+      "kind": "first-char",
+      "expected": "😀"
     }
   ]
 }

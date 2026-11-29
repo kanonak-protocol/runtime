@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -55,6 +56,16 @@ namespace Kanonak.Expression
         Hex,
     }
 
+    /// <summary>The four kinds <c>tx.NormalizeKind</c> names: <c>trim-end</c>, <c>to-upper</c>,
+    /// <c>to-lower</c> and <c>first-char</c>.</summary>
+    public enum NormalizeKind
+    {
+        TrimEnd,
+        ToUpper,
+        ToLower,
+        FirstChar,
+    }
+
     /// <summary>
     /// Resolve any node the kernel does not recognise as an operator or literal — a
     /// binding (<c>tx.VarRef</c>), a host graph read (a property-read leaf returning a
@@ -102,8 +113,8 @@ namespace Kanonak.Expression
     /// value. The kernel NEVER touches a graph.</para>
     ///
     /// <para>ERROR CONTRACT: computations fail LOUD, a UriPublisher/UriPackage/UriName ref
-    /// that isn't publisher/package/name and a part given to <c>Concat</c> that is a URI segment
-    /// with no value among them; UriPublisher, UriPackage and UriName of
+    /// that isn't publisher/package/name, a part given to <c>Concat</c> that is a URI segment
+    /// with no value and text given to <c>Normalize</c> that holds a lone surrogate among them; UriPublisher, UriPackage and UriName of
     /// anything but a ref fold to absence, the empty list, the spec's "undefined" for a source
     /// with no URI; predicates fail CLOSED (Equals cross-kind, the ordering comparisons on
     /// non-numbers, and StartsWith on any operand but a string yield 0).</para>
@@ -1080,6 +1091,254 @@ namespace Kanonak.Expression
                 else output.Add(part.Value);
             }
             return output;
+        }
+
+        // -- Normalize (1.9.0), for a host engine: the kernel leaves Normalize to the host, whose
+        //    binding evaluates its source and hands the text here ------------------------------
+
+        static readonly Dictionary<string, NormalizeKind> NormalizeKinds = new Dictionary<string, NormalizeKind>
+        {
+            ["trim-end"] = NormalizeKind.TrimEnd,
+            ["to-upper"] = NormalizeKind.ToUpper,
+            ["to-lower"] = NormalizeKind.ToLower,
+            ["first-char"] = NormalizeKind.FirstChar,
+        };
+
+        /// <summary>The code points with Unicode's <c>White_Space</c> property, every one in the BMP.</summary>
+        static readonly HashSet<char> WhiteSpace = new HashSet<char>
+        {
+            '\u0009', '\u000A', '\u000B', '\u000C', '\u000D', '\u0020', '\u0085', '\u00A0', '\u1680',
+            '\u2000', '\u2001', '\u2002', '\u2003', '\u2004', '\u2005', '\u2006', '\u2007', '\u2008', '\u2009', '\u200A',
+            '\u2028', '\u2029', '\u202F', '\u205F', '\u3000',
+        };
+
+        /// <summary>SpecialCasing.txt's unconditional uppercase mappings, of Unicode 15.0, that differ from
+        /// UnicodeData's simple ones, which is all .NET's invariant casing gives.</summary>
+        static readonly Dictionary<int, string> FullUppercase = new Dictionary<int, string>
+        {
+            [0x00DF] = "SS", [0x0149] = "\u02BCN", [0x01F0] = "J\u030C", [0x0390] = "\u0399\u0308\u0301",
+            [0x03B0] = "\u03A5\u0308\u0301", [0x0587] = "\u0535\u0552", [0x1E96] = "H\u0331", [0x1E97] = "T\u0308",
+            [0x1E98] = "W\u030A", [0x1E99] = "Y\u030A", [0x1E9A] = "A\u02BE", [0x1F50] = "\u03A5\u0313",
+            [0x1F52] = "\u03A5\u0313\u0300", [0x1F54] = "\u03A5\u0313\u0301", [0x1F56] = "\u03A5\u0313\u0342",
+            [0x1F80] = "\u1F08\u0399", [0x1F81] = "\u1F09\u0399", [0x1F82] = "\u1F0A\u0399",
+            [0x1F83] = "\u1F0B\u0399", [0x1F84] = "\u1F0C\u0399", [0x1F85] = "\u1F0D\u0399",
+            [0x1F86] = "\u1F0E\u0399", [0x1F87] = "\u1F0F\u0399", [0x1F88] = "\u1F08\u0399",
+            [0x1F89] = "\u1F09\u0399", [0x1F8A] = "\u1F0A\u0399", [0x1F8B] = "\u1F0B\u0399",
+            [0x1F8C] = "\u1F0C\u0399", [0x1F8D] = "\u1F0D\u0399", [0x1F8E] = "\u1F0E\u0399",
+            [0x1F8F] = "\u1F0F\u0399", [0x1F90] = "\u1F28\u0399", [0x1F91] = "\u1F29\u0399",
+            [0x1F92] = "\u1F2A\u0399", [0x1F93] = "\u1F2B\u0399", [0x1F94] = "\u1F2C\u0399",
+            [0x1F95] = "\u1F2D\u0399", [0x1F96] = "\u1F2E\u0399", [0x1F97] = "\u1F2F\u0399",
+            [0x1F98] = "\u1F28\u0399", [0x1F99] = "\u1F29\u0399", [0x1F9A] = "\u1F2A\u0399",
+            [0x1F9B] = "\u1F2B\u0399", [0x1F9C] = "\u1F2C\u0399", [0x1F9D] = "\u1F2D\u0399",
+            [0x1F9E] = "\u1F2E\u0399", [0x1F9F] = "\u1F2F\u0399", [0x1FA0] = "\u1F68\u0399",
+            [0x1FA1] = "\u1F69\u0399", [0x1FA2] = "\u1F6A\u0399", [0x1FA3] = "\u1F6B\u0399",
+            [0x1FA4] = "\u1F6C\u0399", [0x1FA5] = "\u1F6D\u0399", [0x1FA6] = "\u1F6E\u0399",
+            [0x1FA7] = "\u1F6F\u0399", [0x1FA8] = "\u1F68\u0399", [0x1FA9] = "\u1F69\u0399",
+            [0x1FAA] = "\u1F6A\u0399", [0x1FAB] = "\u1F6B\u0399", [0x1FAC] = "\u1F6C\u0399",
+            [0x1FAD] = "\u1F6D\u0399", [0x1FAE] = "\u1F6E\u0399", [0x1FAF] = "\u1F6F\u0399",
+            [0x1FB2] = "\u1FBA\u0399", [0x1FB3] = "\u0391\u0399", [0x1FB4] = "\u0386\u0399",
+            [0x1FB6] = "\u0391\u0342", [0x1FB7] = "\u0391\u0342\u0399", [0x1FBC] = "\u0391\u0399",
+            [0x1FC2] = "\u1FCA\u0399", [0x1FC3] = "\u0397\u0399", [0x1FC4] = "\u0389\u0399",
+            [0x1FC6] = "\u0397\u0342", [0x1FC7] = "\u0397\u0342\u0399", [0x1FCC] = "\u0397\u0399",
+            [0x1FD2] = "\u0399\u0308\u0300", [0x1FD3] = "\u0399\u0308\u0301", [0x1FD6] = "\u0399\u0342",
+            [0x1FD7] = "\u0399\u0308\u0342", [0x1FE2] = "\u03A5\u0308\u0300", [0x1FE3] = "\u03A5\u0308\u0301",
+            [0x1FE4] = "\u03A1\u0313", [0x1FE6] = "\u03A5\u0342", [0x1FE7] = "\u03A5\u0308\u0342",
+            [0x1FF2] = "\u1FFA\u0399", [0x1FF3] = "\u03A9\u0399", [0x1FF4] = "\u038F\u0399",
+            [0x1FF6] = "\u03A9\u0342", [0x1FF7] = "\u03A9\u0342\u0399", [0x1FFC] = "\u03A9\u0399", [0xFB00] = "FF",
+            [0xFB01] = "FI", [0xFB02] = "FL", [0xFB03] = "FFI", [0xFB04] = "FFL", [0xFB05] = "ST", [0xFB06] = "ST",
+            [0xFB13] = "\u0544\u0546", [0xFB14] = "\u0544\u0535", [0xFB15] = "\u0544\u053B",
+            [0xFB16] = "\u054E\u0546", [0xFB17] = "\u0544\u053D",
+        };
+
+        /// <summary>PropList.txt's Other_Lowercase, of Unicode 15.0, as inclusive ranges: with Ll, the
+        /// Lowercase that Cased reads.</summary>
+        static readonly int[] OtherLowercase =
+        {
+            0x00AA, 0x00AA, 0x00BA, 0x00BA, 0x02B0, 0x02B8, 0x02C0, 0x02C1, 0x02E0, 0x02E4, 0x0345, 0x0345,
+            0x037A, 0x037A, 0x10FC, 0x10FC, 0x1D2C, 0x1D6A, 0x1D78, 0x1D78, 0x1D9B, 0x1DBF, 0x2071, 0x2071,
+            0x207F, 0x207F, 0x2090, 0x209C, 0x2170, 0x217F, 0x24D0, 0x24E9, 0x2C7C, 0x2C7D, 0xA69C, 0xA69D,
+            0xA770, 0xA770, 0xA7F2, 0xA7F4, 0xA7F8, 0xA7F9, 0xAB5C, 0xAB5F, 0xAB69, 0xAB69, 0x10780, 0x10780,
+            0x10783, 0x10785, 0x10787, 0x107B0, 0x107B2, 0x107BA, 0x1E030, 0x1E06D,
+        };
+
+        /// <summary>PropList.txt's Other_Uppercase, of Unicode 15.0, as inclusive ranges: with Lu, the
+        /// Uppercase that Cased reads.</summary>
+        static readonly int[] OtherUppercase =
+        {
+            0x2160, 0x216F, 0x24B6, 0x24CF, 0x1F130, 0x1F149, 0x1F150, 0x1F169, 0x1F170, 0x1F189,
+        };
+
+        /// <summary>The Word_Break MidLetter, MidNumLet and Single_Quote code points, which are
+        /// Case_Ignorable whatever their category.</summary>
+        static readonly HashSet<int> WordBreakCaseIgnorable = new HashSet<int>
+        {
+            0x0027, 0x002E, 0x003A, 0x00B7, 0x0387, 0x055F, 0x05F4, 0x2018, 0x2019, 0x2024, 0x2027,
+            0xFE13, 0xFE52, 0xFE55, 0xFF07, 0xFF0E, 0xFF1A,
+        };
+
+        /// <summary>UnicodeData's simple uppercase mappings that .NET's invariant casing withholds: with
+        /// ICU it keeps ı (U+0131), as Windows does, and in globalization-invariant mode ſ (U+017F) too.</summary>
+        static readonly Dictionary<int, char> WithheldUppercase = new Dictionary<int, char>
+        {
+            [0x0131] = 'I',
+            [0x017F] = 'S',
+        };
+
+        const int CapitalSigma = 0x03A3;
+        const int CapitalIWithDotAbove = 0x0130;
+
+        /// <summary>The kind whose local name in <c>tx.NormalizeKind</c> is <paramref name="localName"/>,
+        /// such as <c>trim-end</c>.</summary>
+        /// <exception cref="ExpressionError"><paramref name="localName"/> is none of <c>trim-end</c>,
+        /// <c>to-upper</c>, <c>to-lower</c> or <c>first-char</c>.</exception>
+        public static NormalizeKind NormalizeKindNamed(string localName)
+        {
+            if (localName != null && NormalizeKinds.TryGetValue(localName, out var kind)) return kind;
+            throw Err("Normalize: unknown kind " + (localName == null ? "null" : "\"" + localName + "\"")
+                + ", which is one of trim-end, to-upper, to-lower or first-char");
+        }
+
+        /// <summary>
+        /// <c>Normalize</c>'s value for <paramref name="text"/>, as every port gives it:
+        /// <list type="bullet">
+        /// <item><see cref="NormalizeKind.TrimEnd"/> strips trailing code points with Unicode's
+        /// <c>White_Space</c> property;</item>
+        /// <item><see cref="NormalizeKind.ToUpper"/> and <see cref="NormalizeKind.ToLower"/> are Unicode's
+        /// full default case mappings, with no locale, <see cref="NormalizeKind.ToLower"/> with
+        /// <c>Final_Sigma</c>, so <c>ß</c> uppercases to <c>SS</c> and a word-final <c>Σ</c> lowercases
+        /// to <c>ς</c>;</item>
+        /// <item><see cref="NormalizeKind.FirstChar"/> is the first code point, or the empty text.</item>
+        /// </list>
+        /// </summary>
+        /// <remarks>For a host engine that evaluates <c>Normalize</c> over its own value domain: it calls
+        /// this rather than .NET's own string functions, which each read a character, a case and
+        /// whitespace their own way: <c>ToUpperInvariant</c> leaves <c>ß</c>, and <c>ToLowerInvariant</c>
+        /// gives <c>σ</c> for every <c>Σ</c>.</remarks>
+        /// <exception cref="ExpressionError"><paramref name="text"/> holds a lone surrogate, which isn't
+        /// well-formed Unicode.</exception>
+        /// <exception cref="ArgumentNullException"><paramref name="text"/> is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException"><paramref name="kind"/> is not a
+        /// <see cref="NormalizeKind"/> member.</exception>
+        public static string Normalize(string text, NormalizeKind kind)
+        {
+            if (text == null) throw new ArgumentNullException(nameof(text));
+            if (kind != NormalizeKind.TrimEnd && kind != NormalizeKind.ToUpper && kind != NormalizeKind.ToLower && kind != NormalizeKind.FirstChar)
+                throw new ArgumentOutOfRangeException(nameof(kind), kind, "Normalize kind must be a NormalizeKind member");
+            if (!IsWellFormedUnicode(text))
+                throw Err("Normalize requires well-formed Unicode text, and it holds a lone surrogate");
+            switch (kind)
+            {
+                case NormalizeKind.TrimEnd:
+                {
+                    // Every White_Space code point is in the BMP, so one code unit is one code point here.
+                    int end = text.Length;
+                    while (end > 0 && WhiteSpace.Contains(text[end - 1])) end--;
+                    return text.Substring(0, end);
+                }
+                case NormalizeKind.ToUpper: return ToUpperFull(text);
+                case NormalizeKind.ToLower: return ToLowerFull(text);
+                default: return text.Length == 0 ? "" : text.Substring(0, CodeUnitsAt(text, 0));
+            }
+        }
+
+        static string ToUpperFull(string text)
+        {
+            var output = new StringBuilder(text.Length);
+            for (int i = 0; i < text.Length; i += CodeUnitsAt(text, i))
+            {
+                int c = char.ConvertToUtf32(text, i);
+                if (FullUppercase.TryGetValue(c, out var full)) output.Append(full);
+                else if (WithheldUppercase.TryGetValue(c, out var simple)) output.Append(simple);
+                else AppendSimpleCase(output, text, i, upper: true);
+            }
+            return output.ToString();
+        }
+
+        static string ToLowerFull(string text)
+        {
+            var output = new StringBuilder(text.Length);
+            for (int i = 0; i < text.Length; i += CodeUnitsAt(text, i))
+            {
+                int c = char.ConvertToUtf32(text, i);
+                if (c == CapitalSigma) output.Append(CasedBefore(text, i) && !CasedAfter(text, i + 1) ? '\u03C2' : '\u03C3');
+                // SpecialCasing's one unconditional lowercase mapping that differs from UnicodeData's.
+                else if (c == CapitalIWithDotAbove) output.Append("i\u0307");
+                else AppendSimpleCase(output, text, i, upper: false);
+            }
+            return output.ToString();
+        }
+
+        /// <summary>UnicodeData's simple case mapping of the code point at <paramref name="index"/>, one
+        /// code point to one. Rune is .NET Core 3.0+, and this package also targets netstandard2.0, so a
+        /// surrogate pair is cased as a string of its own, never a char at a time.</summary>
+        static void AppendSimpleCase(StringBuilder output, string text, int index, bool upper)
+        {
+            if (CodeUnitsAt(text, index) == 1)
+                output.Append(upper ? char.ToUpperInvariant(text[index]) : char.ToLowerInvariant(text[index]));
+            else
+            {
+                string pair = text.Substring(index, 2);
+                output.Append(upper ? pair.ToUpperInvariant() : pair.ToLowerInvariant());
+            }
+        }
+
+        static int CodeUnitsAt(string text, int index) => char.IsHighSurrogate(text[index]) ? 2 : 1;
+
+        // A code point both cased and case-ignorable, such as U+02B0, is skipped as case-ignorable, as
+        // ICU, CPython and every other port read it, so the first code point that isn't decides.
+        static bool CasedBefore(string text, int end)
+        {
+            for (int i = end; i > 0; )
+            {
+                i -= char.IsLowSurrogate(text[i - 1]) ? 2 : 1;
+                if (!IsCaseIgnorable(text, i)) return IsCased(text, i);
+            }
+            return false;
+        }
+
+        static bool CasedAfter(string text, int start)
+        {
+            for (int i = start; i < text.Length; i += CodeUnitsAt(text, i))
+            {
+                if (!IsCaseIgnorable(text, i)) return IsCased(text, i);
+            }
+            return false;
+        }
+
+        static bool IsCased(string text, int index)
+        {
+            switch (CharUnicodeInfo.GetUnicodeCategory(text, index))
+            {
+                case UnicodeCategory.LowercaseLetter:
+                case UnicodeCategory.UppercaseLetter:
+                case UnicodeCategory.TitlecaseLetter:
+                    return true;
+                default:
+                    int c = char.ConvertToUtf32(text, index);
+                    return InRanges(OtherLowercase, c) || InRanges(OtherUppercase, c);
+            }
+        }
+
+        static bool IsCaseIgnorable(string text, int index)
+        {
+            switch (CharUnicodeInfo.GetUnicodeCategory(text, index))
+            {
+                case UnicodeCategory.NonSpacingMark:
+                case UnicodeCategory.EnclosingMark:
+                case UnicodeCategory.Format:
+                case UnicodeCategory.ModifierLetter:
+                case UnicodeCategory.ModifierSymbol:
+                    return true;
+                default:
+                    return WordBreakCaseIgnorable.Contains(char.ConvertToUtf32(text, index));
+            }
+        }
+
+        static bool InRanges(int[] ranges, int c)
+        {
+            for (int i = 0; i < ranges.Length; i += 2)
+                if (c >= ranges[i] && c <= ranges[i + 1]) return true;
+            return false;
         }
 
         // -- ordered comparisons (unchanged from v1) ---------------------------
