@@ -1058,6 +1058,60 @@ export function concat(parts: readonly ConcatPart[]): Value[] {
 }
 
 // ---------------------------------------------------------------------------
+// Normalize (1.9.0), for a host engine: the kernel leaves `Normalize` to the
+// host, whose binding evaluates its source and hands the text here.
+// ---------------------------------------------------------------------------
+
+/** The four kinds `tx.NormalizeKind` names, by their local names. */
+export type NormalizeKind = 'trim-end' | 'to-upper' | 'to-lower' | 'first-char';
+
+const NORMALIZE_KINDS: ReadonlySet<string> = new Set<NormalizeKind>(['trim-end', 'to-upper', 'to-lower', 'first-char']);
+
+/**
+ * The code points with Unicode's `White_Space` property, every one in the BMP.
+ * Never a language's own trim: JavaScript's `\s` holds U+FEFF and not U+0085.
+ */
+const WHITE_SPACE: ReadonlySet<number> = new Set([
+  0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0x85, 0xa0, 0x1680,
+  0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+  0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+]);
+
+/**
+ * `Normalize`'s value for `text`, as every port gives it:
+ * - `trim-end` strips trailing code points with Unicode's `White_Space` property;
+ * - `to-upper` and `to-lower` are Unicode's full default case mappings, with no
+ *   locale, `to-lower` with `Final_Sigma`, so `ß` uppercases to `SS` and a
+ *   word-final `Σ` lowercases to `ς`;
+ * - `first-char` is the first code point, or the empty text.
+ *
+ * Text holding a lone surrogate isn't well-formed Unicode and raises, as does a
+ * kind that isn't one of the four. For a host engine that evaluates `Normalize`
+ * over its own value domain: it calls this rather than a language's own string
+ * functions, which each read a character, a case and whitespace their own way.
+ */
+export function normalize(text: string, kind: NormalizeKind): string {
+  if (!NORMALIZE_KINDS.has(kind)) {
+    throw new ExpressionError(`Normalize: unknown kind ${JSON.stringify(kind)}, which is one of trim-end, to-upper, to-lower or first-char`);
+  }
+  if (!isWellFormedUnicode(text)) {
+    throw new ExpressionError('Normalize requires well-formed Unicode text, and it holds a lone surrogate');
+  }
+  switch (kind) {
+    case 'trim-end': {
+      // Every White_Space code point is in the BMP, so one code unit is one code point here.
+      let end = text.length;
+      while (end > 0 && WHITE_SPACE.has(text.charCodeAt(end - 1))) end--;
+      return text.slice(0, end);
+    }
+    // JavaScript's own case mappings are Unicode's full defaults with no locale, `Final_Sigma` included.
+    case 'to-upper': return text.toUpperCase();
+    case 'to-lower': return text.toLowerCase();
+    case 'first-char': return text.length === 0 ? '' : String.fromCodePoint(text.codePointAt(0)!);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Ordered comparisons (unchanged from v1).
 // ---------------------------------------------------------------------------
 
