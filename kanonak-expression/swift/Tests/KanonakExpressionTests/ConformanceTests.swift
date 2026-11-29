@@ -330,15 +330,17 @@ private func compiledMatchesDisagreement(_ v: [String: Any], _ input: String, _ 
 
 final class ExpressionSurfaceTests: XCTestCase {
     /// The public surface beside `evaluate`: `evaluates(_:)`, `matches(_:_:)`,
-    /// `compileMatches(_:)` and `concat(_:)`. Then a cross-check of `evaluates`
-    /// against the evaluate vectors themselves: every node class they exercise
-    /// is either one the kernel folds, or a leaf this harness's `resolve` answers.
+    /// `compileMatches(_:)`, `concat(_:)` and `normalize(_:_:)`. Then a
+    /// cross-check of `evaluates` against the evaluate vectors themselves: every
+    /// node class they exercise is either one the kernel folds, or a leaf this
+    /// harness's `resolve` answers.
     func testSurfaceVectors() throws {
         let name = "expression-surface-vectors.json"
         let doc = try loadJSON(name)
         guard let evaluatesCases = doc["evaluates"] as? [[String: Any]], !evaluatesCases.isEmpty,
               let matchesCases = doc["matches"] as? [[String: Any]], !matchesCases.isEmpty,
-              let concatCases = doc["concat"] as? [[String: Any]], !concatCases.isEmpty else {
+              let concatCases = doc["concat"] as? [[String: Any]], !concatCases.isEmpty,
+              let normalizeCases = doc["normalize"] as? [[String: Any]], !normalizeCases.isEmpty else {
             XCTFail("\(name): no vectors loaded — refusing to report a passing gate")
             return
         }
@@ -403,6 +405,21 @@ final class ExpressionSurfaceTests: XCTestCase {
             else if deepEqual(.list(got), try valueOf(v["expected"] ?? NSNull())) { pass += 1 }
             else { XCTFail("[\(name)/\(id)] concat gave \(got)") }
         }
+        for v in normalizeCases {
+            total += 1
+            let id = v["id"] as? String ?? "(no id)"
+            guard let text = v["text"] as? String, let named = v["kind"] as? String,
+                  let expected = v["expected"] as? String else {
+                XCTFail("[\(name)/\(id)] malformed normalize case"); continue
+            }
+            let got = normalize(text, try NormalizeKind(named: named))
+            // By scalars, since String's == holds canonically equivalent texts equal.
+            if Array(got.unicodeScalars) == Array(expected.unicodeScalars) { pass += 1 }
+            else { XCTFail("[\(name)/\(id)] normalize gave \(got.unicodeScalars.map { String($0.value, radix: 16) })") }
+        }
+        total += 1
+        if (try? NormalizeKind(named: "trim")) == nil { pass += 1 }
+        else { XCTFail("[\(name)/normalize-refuses-an-unknown-kind] \"trim\" named a NormalizeKind") }
         let exercised = Set(try nodeTypes("expression-vectors.json") + nodeTypes("expression-vectors-2.json"))
         for typ in exercised {
             total += 1

@@ -937,6 +937,55 @@
       "expected": "ας1"
     },
     {
+      "id": "normalize-to-lower-sigma-after-a-digit-after-a-letter",
+      "description": "a digit stops the search back: no cased letter comes before the sigma past only case-ignorables",
+      "text": "Α1Σ",
+      "kind": "to-lower",
+      "expected": "α1σ"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-a-digit-and-a-letter",
+      "description": "a digit stops the search forward, so the letter after it doesn't make the sigma medial",
+      "text": "ΑΣ1Β",
+      "kind": "to-lower",
+      "expected": "ας1β"
+    },
+    {
+      "id": "normalize-to-lower-sigma-before-a-colon-and-a-letter",
+      "description": "a colon is case-ignorable (Word_Break MidLetter), so the letter after it makes the sigma medial",
+      "text": "ΑΣ:Β",
+      "kind": "to-lower",
+      "expected": "ασ:β"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-after-a-middle-dot",
+      "description": "U+00B7 is case-ignorable, so the a before it counts",
+      "text": "a·Σ",
+      "kind": "to-lower",
+      "expected": "a·ς"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-a-cased-ignorable",
+      "description": "U+02B0 is both cased and case-ignorable, and is skipped as case-ignorable, as ICU, JavaScript, Python and Rust skip it",
+      "text": "ΑΣʰ",
+      "kind": "to-lower",
+      "expected": "αςʰ"
+    },
+    {
+      "id": "normalize-to-lower-sigma-after-a-cased-ignorable",
+      "description": "U+02B0 is skipped as case-ignorable, so nothing cased comes before the sigma",
+      "text": "ʰΣ",
+      "kind": "to-lower",
+      "expected": "ʰσ"
+    },
+    {
+      "id": "normalize-to-lower-final-sigma-before-ypogegrammeni",
+      "description": "U+0345 is both cased and case-ignorable, and is skipped",
+      "text": "ΑΣͅ",
+      "kind": "to-lower",
+      "expected": "αςͅ"
+    },
+    {
       "id": "normalize-to-lower-digraph",
       "description": "the titlecase digraph U+01C5 lowercases to U+01C6",
       "text": "ǅ",

@@ -457,7 +457,11 @@ of the four kinds by its local name:
 - **`Final_Sigma` is the one condition of Unicode's `SpecialCasing` that
   holds in every language.** A `Σ` lowercases to `ς` when a cased letter comes
   before it and none after it, skipping case-ignorable code points such as a
-  combining accent either way, and to `σ` otherwise.
+  combining accent either way, and to `σ` otherwise. A code point that is
+  both cased and case-ignorable, such as `ʰ` U+02B0, is skipped as
+  case-ignorable, as ICU, JavaScript, Python and Rust read the rule. Java's own
+  `toLowerCase` decides by word boundaries instead, so its port applies the
+  rule itself, as the Go, .NET and Swift ports do.
 - **The case mappings are those of each port's Unicode version.** They change
   rarely, but a letter added in a newer version of Unicode may have no mapping
   in an older one, so the vectors hold only letters every port's version maps

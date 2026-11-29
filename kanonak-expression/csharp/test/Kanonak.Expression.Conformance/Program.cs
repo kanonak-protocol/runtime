@@ -11,7 +11,7 @@ using Kanonak.Expression;
 // expected are Values (numbers, strings, arrays, {"ref": …} objects). Every
 // vector runs through Evaluate AND Explain and their values must agree; vectors
 // with a `trace` assert the verdict tree structurally. expression-surface-vectors.json
-// pins the public surface beside Evaluate (Expr.Evaluates, Expr.Matches, Expr.Concat) and
+// pins the public surface beside Evaluate (Expr.Evaluates, Expr.Matches, Expr.Concat, Expr.Normalize) and
 // cross-checks Evaluates against every node class the evaluate vectors exercise.
 // Exits non-zero on any failure.
 //   dotnet run -- <vectors-dir>
@@ -395,7 +395,7 @@ class Program
     }
 
     /// <summary>The public surface beside Evaluate: Expr.Evaluates(typeUri), Expr.Matches(input, pattern),
-    /// Expr.CompileMatches(pattern) and Expr.Concat(parts).
+    /// Expr.CompileMatches(pattern), Expr.Concat(parts) and Expr.Normalize(text, kind).
     /// Then a cross-check of Evaluates against the evaluate vectors themselves: every node class they exercise
     /// is either one the kernel folds, or a leaf this harness's resolve answers — so a class the fold handles
     /// cannot be missing from Evaluates. Returns the failure count.</summary>
@@ -405,12 +405,14 @@ class Program
         var evaluates = doc.RootElement.GetProperty("evaluates");
         var matches = doc.RootElement.GetProperty("matches");
         var concat = doc.RootElement.GetProperty("concat");
+        var normalize = doc.RootElement.GetProperty("normalize");
         var types = new HashSet<string>(exercised);
         string name = Path.GetFileName(path);
         int total = 0, pass = 0, fail = 0;
 
         // A gate that checks nothing — no cases, or a walk that found no node types — must never report green.
-        if (evaluates.GetArrayLength() == 0 || matches.GetArrayLength() == 0 || concat.GetArrayLength() == 0 || types.Count == 0)
+        if (evaluates.GetArrayLength() == 0 || matches.GetArrayLength() == 0 || concat.GetArrayLength() == 0 || normalize.GetArrayLength() == 0
+            || types.Count == 0)
         {
             Console.Error.WriteLine($"FATAL: {path} has an empty section, or the evaluate vectors yielded no node types — refusing to report a passing gate");
             return 1;
@@ -458,6 +460,36 @@ class Program
             bool ok = expectError ? error != null : error == null && DeepEqual(got, ValueOf(v.GetProperty("expected")));
             if (ok) pass++;
             else { fail++; Console.WriteLine($"  FAIL [{name}/{id}] Concat gave {error ?? JsonSerializer.Serialize(got)}"); }
+        }
+
+        foreach (var v in normalize.EnumerateArray())
+        {
+            total++;
+            string id = v.GetProperty("id").GetString();
+            string got;
+            try { got = Expr.Normalize(v.GetProperty("text").GetString(), Expr.NormalizeKindNamed(v.GetProperty("kind").GetString())); }
+            catch (Exception e) { got = e.GetType().Name + ": " + e.Message; }
+            if (got == v.GetProperty("expected").GetString()) pass++;
+            else { fail++; Console.WriteLine($"  FAIL [{name}/{id}] Normalize gave {JsonSerializer.Serialize(got)}"); }
+        }
+
+        // A lone surrogate can't be written in JSON that every port's parser reads alike, so it is pinned here.
+        foreach (var (id, text) in new[] { ("a-lone-high-surrogate", "a\uD800"), ("a-lone-low-surrogate", "\uDC00b") })
+        {
+            total++;
+            bool refused = false;
+            try { Expr.Normalize(text, NormalizeKind.ToUpper); } catch (ExpressionError) { refused = true; }
+            if (refused) pass++;
+            else { fail++; Console.WriteLine($"  FAIL [{name}/normalize-refuses-{id}] Normalize took text holding a lone surrogate"); }
+        }
+
+        foreach (var kind in new[] { "trim-start", "TrimEnd" })
+        {
+            total++;
+            bool refused = false;
+            try { Expr.NormalizeKindNamed(kind); } catch (ExpressionError) { refused = true; }
+            if (refused) pass++;
+            else { fail++; Console.WriteLine($"  FAIL [{name}/normalize-refuses-kind-{kind}] NormalizeKindNamed took a kind tx.NormalizeKind doesn't name"); }
         }
 
         foreach (var type in types)

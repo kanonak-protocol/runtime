@@ -299,6 +299,12 @@ type surfaceFile struct {
 		Expected    interface{} `json:"expected"`
 		ExpectError bool        `json:"expectError"`
 	} `json:"concat"`
+	Normalize []struct {
+		ID       string `json:"id"`
+		Text     string `json:"text"`
+		Kind     string `json:"kind"`
+		Expected string `json:"expected"`
+	} `json:"normalize"`
 }
 
 type matchesVector struct {
@@ -310,7 +316,8 @@ type matchesVector struct {
 }
 
 // runSurfaceFile drives the public surface beside Evaluate: Evaluates(typeURI),
-// Matches(input, pattern), CompileMatches(pattern) and Concat(parts). Then a cross-check of Evaluates against the
+// Matches(input, pattern), CompileMatches(pattern), Concat(parts) and
+// Normalize(text, kind). Then a cross-check of Evaluates against the
 // evaluate vectors themselves: every node class they exercise is either one
 // the kernel folds, or a leaf this harness's resolve answers — so a class the
 // fold handles cannot be missing from Evaluates.
@@ -367,6 +374,25 @@ func runSurfaceFile(name string, exercised []string) (pass, total int) {
 			}
 		} else if err != nil || !deepEqual(got, valueOf(v.Expected)) {
 			fmt.Fprintf(os.Stderr, "%s/%s: Concat gave %v (err %v)\n", name, v.ID, got, err)
+			continue
+		}
+		pass++
+	}
+	for _, v := range doc.Normalize {
+		total++
+		got, err := expr.Normalize(v.Text, expr.NormalizeKind(v.Kind))
+		if err != nil || got != v.Expected {
+			fmt.Fprintf(os.Stderr, "%s/%s: Normalize gave %q (err %v)\n", name, v.ID, got, err)
+			continue
+		}
+		pass++
+	}
+	// JSON can't hold text that isn't valid UTF-8, so its refusal is pinned here.
+	for _, text := range []string{"a\xff", "a\xed\xa0\x80"} {
+		total++
+		_, err := expr.Normalize(text, expr.ToUpper)
+		if _, refused := err.(*expr.Error); !refused {
+			fmt.Fprintf(os.Stderr, "%s/normalize-refuses-%q: Normalize took text that isn't valid UTF-8 (err %v)\n", name, text, err)
 			continue
 		}
 		pass++

@@ -5,7 +5,7 @@ extension). Every vector runs through ``evaluate`` AND ``explain`` and their
 values must agree; ``env`` bindings and ``expected`` are Values (numbers,
 strings, arrays, ``{"ref": …}`` objects); vectors with a ``trace`` assert the
 verdict tree structurally. ``expression-surface-vectors.json`` pins the public
-surface beside ``evaluate`` (``evaluates``, ``matches`` and ``concat``) and cross-checks
+surface beside ``evaluate`` (``evaluates``, ``matches``, ``concat`` and ``normalize``) and cross-checks
 ``evaluates`` against every node class the evaluate vectors exercise.
 
 Run:  python conformance.py ../vectors
@@ -32,6 +32,7 @@ from kanonak_expression import (
     evaluates,
     explain,
     matches,
+    normalize,
 )
 
 VARREF = "kanonak.org/transformations/VarRef"
@@ -241,7 +242,8 @@ def run_align_file(vectors_dir: Path, name: str) -> tuple[int, int]:
 
 def run_surface_file(vectors_dir: Path, name: str, exercised: list) -> tuple[int, int]:
     """The public surface beside ``evaluate``: ``evaluates(type_uri)``,
-    ``matches(input, pattern)``, ``compile_matches(pattern)`` and ``concat(parts)``. Then a cross-check of ``evaluates`` against the
+    ``matches(input, pattern)``, ``compile_matches(pattern)``, ``concat(parts)`` and
+    ``normalize(text, kind)``. Then a cross-check of ``evaluates`` against the
     evaluate vectors themselves: every node class they exercise is either one
     the kernel folds, or a leaf this harness's ``resolve`` answers — so a class
     the fold handles cannot be missing from ``evaluates``."""
@@ -285,6 +287,28 @@ def run_surface_file(vectors_dir: Path, name: str, exercised: list) -> tuple[int
         else:
             failed += 1
             print(f"{name}/{v['id']}: concat gave {error if error is not None else got!r}")
+    for v in data["normalize"]:
+        try:
+            got = normalize(v["text"], v["kind"])
+        except ExpressionError as e:
+            got = e
+        if got == v["expected"]:
+            passed += 1
+        else:
+            failed += 1
+            print(f"{name}/{v['id']}: normalize gave {got!r}")
+    # A lone surrogate can't be written in JSON that every port's parser reads alike, so it is pinned here.
+    for id_, text in (("a-lone-high-surrogate", "a\ud800"), ("a-lone-low-surrogate", "\udc00b")):
+        try:
+            normalize(text, "to-upper")
+            refused = False
+        except ExpressionError:
+            refused = True
+        if refused:
+            passed += 1
+        else:
+            failed += 1
+            print(f"{name}/normalize-refuses-{id_}: normalize took text holding a lone surrogate")
     for typ in dict.fromkeys(exercised):
         if typ in (VARREF, PROPERTY_READ) or evaluates(typ):
             passed += 1

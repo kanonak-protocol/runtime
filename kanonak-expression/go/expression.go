@@ -17,7 +17,8 @@
 // EpochMilliseconds/EpochDays source that isn't a date-time or a date in its
 // lexical form, a UriPublisher/UriPackage/UriName ref that isn't
 // publisher/package/name, a part given to Concat that is a URI segment with
-// no value); predicates fail CLOSED (Equals cross-kind, the ordering
+// no value, text given to Normalize that isn't valid UTF-8 or a kind that
+// isn't one of its four); predicates fail CLOSED (Equals cross-kind, the ordering
 // comparisons on non-numbers, and StartsWith on any operand but a well-formed
 // string yield 0). UriPublisher, UriPackage and UriName of
 // anything but a ref fold to absence, the empty list: the spec's "undefined"
@@ -49,6 +50,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -1207,6 +1209,251 @@ func Concat(parts []ConcatPart) (list []Value, err error) {
 		}
 	}
 	return out, nil
+}
+
+// --- Normalize (1.9.0), for a host engine: the kernel leaves Normalize to the
+// host, whose binding evaluates its source and hands the text here.
+
+// NormalizeKind is one of the four kinds tx.NormalizeKind names, by its local
+// name, so a host converts the name it read with NormalizeKind(name).
+type NormalizeKind string
+
+const (
+	// TrimEnd strips trailing code points with Unicode's White_Space property.
+	TrimEnd NormalizeKind = "trim-end"
+	// ToUpper is Unicode's full default uppercase mapping, with no locale.
+	ToUpper NormalizeKind = "to-upper"
+	// ToLower is Unicode's full default lowercase mapping, with no locale and
+	// with Final_Sigma.
+	ToLower NormalizeKind = "to-lower"
+	// FirstChar is the first code point, or the empty text.
+	FirstChar NormalizeKind = "first-char"
+)
+
+// Normalize returns Normalize's value for text, as every port gives it:
+//   - TrimEnd strips trailing code points with Unicode's White_Space property;
+//   - ToUpper and ToLower are Unicode's full default case mappings, with no
+//     locale, ToLower with Final_Sigma, so ß uppercases to SS and a word-final
+//     Σ lowercases to ς;
+//   - FirstChar is the first code point, or the empty text.
+//
+// Text that isn't valid UTF-8 isn't well-formed Unicode and is an *Error, as
+// is a kind that isn't one of the four. For a host engine that evaluates
+// Normalize over its own value domain: it calls this rather than a language's
+// own string functions, which each read a character, a case and whitespace
+// their own way. Go's strings.ToUpper and strings.ToLower are among them: they
+// map one code point to one, so ß stays ß and Σ is always σ.
+func Normalize(text string, kind NormalizeKind) (string, error) {
+	switch kind {
+	case TrimEnd, ToUpper, ToLower, FirstChar:
+	default:
+		return "", &Error{Msg: fmt.Sprintf("Normalize: unknown kind %q, which is one of trim-end, to-upper, to-lower or first-char", string(kind))}
+	}
+	if !utf8.ValidString(text) {
+		return "", &Error{Msg: "Normalize requires well-formed Unicode text, and it isn't valid UTF-8"}
+	}
+	switch kind {
+	case TrimEnd:
+		return strings.TrimRightFunc(text, isWhiteSpace), nil
+	case ToUpper:
+		return toUpperFull(text), nil
+	case ToLower:
+		return toLowerFull(text), nil
+	default:
+		_, size := utf8.DecodeRuneInString(text)
+		return text[:size], nil
+	}
+}
+
+// isWhiteSpace is Unicode's White_Space property, pinned as the other ports pin
+// it rather than read from unicode.White_Space, which moves with Go's Unicode
+// version.
+func isWhiteSpace(r rune) bool {
+	switch r {
+	case 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0, 0x1680,
+		0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A,
+		0x2028, 0x2029, 0x202F, 0x205F, 0x3000:
+		return true
+	}
+	return false
+}
+
+func toUpperFull(text string) string {
+	var b strings.Builder
+	for _, r := range text {
+		if special, ok := specialUpper[r]; ok {
+			b.WriteString(special)
+		} else {
+			b.WriteRune(unicode.ToUpper(r))
+		}
+	}
+	return b.String()
+}
+
+const (
+	capitalSigma = '\u03A3'
+	finalSigma   = '\u03C2'
+)
+
+func toLowerFull(text string) string {
+	runes := []rune(text)
+	var b strings.Builder
+	for i, r := range runes {
+		switch special, ok := specialLower[r]; {
+		case r == capitalSigma && isFinalSigma(runes, i):
+			b.WriteRune(finalSigma)
+		case ok:
+			b.WriteString(special)
+		default:
+			b.WriteRune(unicode.ToLower(r))
+		}
+	}
+	return b.String()
+}
+
+// isFinalSigma is the Final_Sigma condition (Unicode Standard section 3.13,
+// Table 3-17): a Cased code point before runes[i] and none after it, skipping
+// Case_Ignorable ones each way. A code point that is both is skipped, as ICU,
+// CPython and Rust skip it.
+func isFinalSigma(runes []rune, i int) bool {
+	return casedPastIgnorables(runes, i-1, -1) && !casedPastIgnorables(runes, i+1, 1)
+}
+
+func casedPastIgnorables(runes []rune, from, step int) bool {
+	for j := from; j >= 0 && j < len(runes); j += step {
+		if !isCaseIgnorable(runes[j]) {
+			return isCased(runes[j])
+		}
+	}
+	return false
+}
+
+// isCased is DerivedCoreProperties' Cased: Lowercase, Uppercase or Lt.
+func isCased(r rune) bool {
+	return unicode.In(r, unicode.Lower, unicode.Other_Lowercase, unicode.Upper, unicode.Other_Uppercase, unicode.Lt)
+}
+
+// isCaseIgnorable is DerivedCoreProperties' Case_Ignorable: Mn, Me, Cf, Lm or
+// Sk, or Word_Break MidLetter, MidNumLet or Single_Quote.
+func isCaseIgnorable(r rune) bool {
+	switch r {
+	case 0x0027, 0x002E, 0x003A, 0x00B7, 0x0387, 0x055F, 0x05F4, 0x2018, 0x2019, 0x2024, 0x2027,
+		0xFE13, 0xFE52, 0xFE55, 0xFF07, 0xFF0E, 0xFF1A:
+		return true
+	}
+	return unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf, unicode.Lm, unicode.Sk)
+}
+
+// specialUpper and specialLower are SpecialCasing.txt's unconditional entries
+// whose mapping is more than one code point; every other entry there is the
+// simple mapping unicode.ToUpper and unicode.ToLower already give. The file's
+// data is the same from Unicode 15.0.0, Go 1.24's, to 17.0.0.
+var specialUpper = map[rune]string{
+	0x00DF: "SS",
+	0xFB00: "FF",
+	0xFB01: "FI",
+	0xFB02: "FL",
+	0xFB03: "FFI",
+	0xFB04: "FFL",
+	0xFB05: "ST",
+	0xFB06: "ST",
+	0x0587: "\u0535\u0552",
+	0xFB13: "\u0544\u0546",
+	0xFB14: "\u0544\u0535",
+	0xFB15: "\u0544\u053B",
+	0xFB16: "\u054E\u0546",
+	0xFB17: "\u0544\u053D",
+	0x0149: "\u02BCN",
+	0x0390: "\u0399\u0308\u0301",
+	0x03B0: "\u03A5\u0308\u0301",
+	0x01F0: "J\u030C",
+	0x1E96: "H\u0331",
+	0x1E97: "T\u0308",
+	0x1E98: "W\u030A",
+	0x1E99: "Y\u030A",
+	0x1E9A: "A\u02BE",
+	0x1F50: "\u03A5\u0313",
+	0x1F52: "\u03A5\u0313\u0300",
+	0x1F54: "\u03A5\u0313\u0301",
+	0x1F56: "\u03A5\u0313\u0342",
+	0x1FB6: "\u0391\u0342",
+	0x1FC6: "\u0397\u0342",
+	0x1FD2: "\u0399\u0308\u0300",
+	0x1FD3: "\u0399\u0308\u0301",
+	0x1FD6: "\u0399\u0342",
+	0x1FD7: "\u0399\u0308\u0342",
+	0x1FE2: "\u03A5\u0308\u0300",
+	0x1FE3: "\u03A5\u0308\u0301",
+	0x1FE4: "\u03A1\u0313",
+	0x1FE6: "\u03A5\u0342",
+	0x1FE7: "\u03A5\u0308\u0342",
+	0x1FF6: "\u03A9\u0342",
+	0x1F80: "\u1F08\u0399",
+	0x1F81: "\u1F09\u0399",
+	0x1F82: "\u1F0A\u0399",
+	0x1F83: "\u1F0B\u0399",
+	0x1F84: "\u1F0C\u0399",
+	0x1F85: "\u1F0D\u0399",
+	0x1F86: "\u1F0E\u0399",
+	0x1F87: "\u1F0F\u0399",
+	0x1F88: "\u1F08\u0399",
+	0x1F89: "\u1F09\u0399",
+	0x1F8A: "\u1F0A\u0399",
+	0x1F8B: "\u1F0B\u0399",
+	0x1F8C: "\u1F0C\u0399",
+	0x1F8D: "\u1F0D\u0399",
+	0x1F8E: "\u1F0E\u0399",
+	0x1F8F: "\u1F0F\u0399",
+	0x1F90: "\u1F28\u0399",
+	0x1F91: "\u1F29\u0399",
+	0x1F92: "\u1F2A\u0399",
+	0x1F93: "\u1F2B\u0399",
+	0x1F94: "\u1F2C\u0399",
+	0x1F95: "\u1F2D\u0399",
+	0x1F96: "\u1F2E\u0399",
+	0x1F97: "\u1F2F\u0399",
+	0x1F98: "\u1F28\u0399",
+	0x1F99: "\u1F29\u0399",
+	0x1F9A: "\u1F2A\u0399",
+	0x1F9B: "\u1F2B\u0399",
+	0x1F9C: "\u1F2C\u0399",
+	0x1F9D: "\u1F2D\u0399",
+	0x1F9E: "\u1F2E\u0399",
+	0x1F9F: "\u1F2F\u0399",
+	0x1FA0: "\u1F68\u0399",
+	0x1FA1: "\u1F69\u0399",
+	0x1FA2: "\u1F6A\u0399",
+	0x1FA3: "\u1F6B\u0399",
+	0x1FA4: "\u1F6C\u0399",
+	0x1FA5: "\u1F6D\u0399",
+	0x1FA6: "\u1F6E\u0399",
+	0x1FA7: "\u1F6F\u0399",
+	0x1FA8: "\u1F68\u0399",
+	0x1FA9: "\u1F69\u0399",
+	0x1FAA: "\u1F6A\u0399",
+	0x1FAB: "\u1F6B\u0399",
+	0x1FAC: "\u1F6C\u0399",
+	0x1FAD: "\u1F6D\u0399",
+	0x1FAE: "\u1F6E\u0399",
+	0x1FAF: "\u1F6F\u0399",
+	0x1FB3: "\u0391\u0399",
+	0x1FBC: "\u0391\u0399",
+	0x1FC3: "\u0397\u0399",
+	0x1FCC: "\u0397\u0399",
+	0x1FF3: "\u03A9\u0399",
+	0x1FFC: "\u03A9\u0399",
+	0x1FB2: "\u1FBA\u0399",
+	0x1FB4: "\u0386\u0399",
+	0x1FC2: "\u1FCA\u0399",
+	0x1FC4: "\u0389\u0399",
+	0x1FF2: "\u1FFA\u0399",
+	0x1FF4: "\u038F\u0399",
+	0x1FB7: "\u0391\u0342\u0399",
+	0x1FC7: "\u0397\u0342\u0399",
+	0x1FF7: "\u03A9\u0342\u0399",
+}
+var specialLower = map[rune]string{
+	0x0130: "i\u0307",
 }
 
 // --- ordered comparisons (unchanged from v1) --------------------------------
