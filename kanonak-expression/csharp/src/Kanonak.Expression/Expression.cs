@@ -193,6 +193,23 @@ namespace Kanonak.Expression
         static bool Truthy(double n) => n != 0.0;
         static double Bool(bool b) => b ? 1.0 : 0.0;
 
+        /// <summary>A BooleanLiteral's value, read as xsd:boolean reads it: the booleans, or the lexical forms true,
+        /// false, 1 and 0. Anything else is refused, since it was once read as false without a word
+        /// (kanonak-protocol/runtime#103).</summary>
+        static bool BooleanLiteralValue(ExprNode node)
+        {
+            if (node.Fields == null || !node.Fields.TryGetValue("booleanLiteral", out var b))
+                throw Err("BooleanLiteral is missing booleanLiteral");
+            if (b is bool flag) return flag;
+            if (b is string s)
+            {
+                if (s == "true" || s == "1") return true;
+                if (s == "false" || s == "0") return false;
+            }
+            var held = b is string text ? "\"" + text + "\"" : b == null ? "null" : KindOf(b);
+            throw Err("BooleanLiteral's booleanLiteral must be an xsd:boolean (true, false, \"1\" or \"0\"), got " + held);
+        }
+
         static void RequireDomain(bool ok, string msg) { if (!ok) throw Err(msg); }
 
         static double FlooredMod(double a, double b)
@@ -238,11 +255,7 @@ namespace Kanonak.Expression
             {
                 case INTEGER_LITERAL: return ToNumber(node.Get("integerLiteral"));
                 case DECIMAL_LITERAL: return ToNumber(node.Get("decimalLiteral"));
-                case BOOLEAN_LITERAL:
-                {
-                    var b = node.Get("booleanLiteral");
-                    return Bool(true.Equals(b) || "true".Equals(b));
-                }
+                case BOOLEAN_LITERAL: return Bool(BooleanLiteralValue(node));
                 case STRING_LITERAL:
                 {
                     if (node.Get("stringLiteral") is string s) return s;

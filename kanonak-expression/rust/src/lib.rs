@@ -375,6 +375,20 @@ fn operand<'a>(node: &'a Json, typ: &str, key: &str) -> Result<&'a Json, Express
     }
 }
 
+/// A BooleanLiteral's value, read as xsd:boolean reads it: the booleans, or the lexical forms true, false, 1 and 0.
+/// Anything else is refused, since it was once read as false without a word (kanonak-protocol/runtime#103).
+fn boolean_literal_value(b: Option<&Json>) -> Result<bool, ExpressionError> {
+    match b {
+        Some(Json::Bool(b)) => Ok(*b),
+        Some(Json::String(s)) if s == "true" || s == "1" => Ok(true),
+        Some(Json::String(s)) if s == "false" || s == "0" => Ok(false),
+        None => err("BooleanLiteral is missing booleanLiteral"),
+        Some(other) => err(format!(
+            "BooleanLiteral's booleanLiteral must be an xsd:boolean (true, false, \"1\" or \"0\"), got {other}"
+        )),
+    }
+}
+
 /// Value of a literal node, or `None` if it is not a literal. `StringLiteral`
 /// and `UriLiteral` are kernel-known in v2 (a UriLiteral's `refTo` IS its
 /// identity, the way a literal's number is its value).
@@ -382,14 +396,7 @@ fn literal_value(node: &Json, typ: &str) -> Result<Option<EvalValue>, Expression
     match typ {
         INTEGER_LITERAL => Ok(as_number(node.get("integerLiteral")).map(EvalValue::Num)),
         DECIMAL_LITERAL => Ok(as_number(node.get("decimalLiteral")).map(EvalValue::Num)),
-        BOOLEAN_LITERAL => {
-            let b = match node.get("booleanLiteral") {
-                Some(Json::Bool(b)) => *b,
-                Some(Json::String(s)) => s == "true",
-                _ => false,
-            };
-            Ok(Some(EvalValue::Num(boolnum(b))))
-        }
+        BOOLEAN_LITERAL => Ok(Some(EvalValue::Num(boolnum(boolean_literal_value(node.get("booleanLiteral"))?)))),
         STRING_LITERAL => match node.get("stringLiteral") {
             Some(Json::String(s)) => Ok(Some(EvalValue::Str(s.clone()))),
             _ => err("StringLiteral is missing stringLiteral"),

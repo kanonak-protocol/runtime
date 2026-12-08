@@ -273,6 +273,17 @@ function roundHalfAway(a: number): number {
 const truthy = (n: number): boolean => n !== 0;
 const bool = (b: boolean): number => (b ? 1 : 0);
 
+/** A BooleanLiteral's value, read as xsd:boolean reads it: the booleans, or the lexical forms true, false, 1 and 0.
+ * Anything else is refused, since it was once read as false without a word (kanonak-protocol/runtime#103). */
+function booleanLiteralValue(b: unknown): boolean {
+  if (b === true || b === 'true' || b === '1') return true;
+  if (b === false || b === 'false' || b === '0') return false;
+  if (b === undefined) throw new ExpressionError('BooleanLiteral is missing booleanLiteral');
+  throw new ExpressionError(
+    `BooleanLiteral's booleanLiteral must be an xsd:boolean (true, false, "1" or "0"), got ${JSON.stringify(b)}`,
+  );
+}
+
 function requireDomain(ok: boolean, msg: string): void {
   if (!ok) throw new ExpressionError(msg);
 }
@@ -357,7 +368,7 @@ function literalValue(node: ExprNode): Value | undefined {
   switch (node.type) {
     case INTEGER_LITERAL: return Number(node.integerLiteral);
     case DECIMAL_LITERAL: return Number(node.decimalLiteral);
-    case BOOLEAN_LITERAL: return bool(node.booleanLiteral === true || node.booleanLiteral === 'true');
+    case BOOLEAN_LITERAL: return bool(booleanLiteralValue(node.booleanLiteral));
     case STRING_LITERAL: {
       const s = node.stringLiteral;
       if (typeof s !== 'string') throw new ExpressionError('StringLiteral is missing stringLiteral');

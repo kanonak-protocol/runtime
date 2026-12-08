@@ -211,6 +211,27 @@ private func roundHalfAway(_ a: Double) -> Double {
 private func truthy(_ n: Double) -> Bool { n != 0 }
 private func boolNum(_ b: Bool) -> Double { b ? 1 : 0 }
 
+/// A BooleanLiteral's value, read as xsd:boolean reads it: the booleans, or the lexical forms true, false, 1 and 0.
+/// Anything else is refused, since it was once read as false without a word (kanonak-protocol/runtime#103).
+private func booleanLiteralValue(_ b: Any?) throws -> Bool {
+    guard let b else { throw ExpressionError("BooleanLiteral is missing booleanLiteral") }
+    if let flag = jsonBoolean(b) { return flag }
+    if let s = b as? String {
+        if s == "true" || s == "1" { return true }
+        if s == "false" || s == "0" { return false }
+    }
+    let held = (b as? String).map { "\"\($0)\"" } ?? (b is NSNull ? "null" : String(describing: b))
+    throw ExpressionError(
+        "BooleanLiteral's booleanLiteral must be an xsd:boolean (true, false, \"1\" or \"0\"), got \(held)")
+}
+
+/// A JSON boolean, never a number: JSONSerialization hands both over as NSNumber, so `as? Bool` would read 1 as true,
+/// and only a boolean's NSNumber has the type "c".
+private func jsonBoolean(_ v: Any) -> Bool? {
+    if let n = v as? NSNumber { return String(cString: n.objCType) == "c" ? n.boolValue : nil }
+    return v as? Bool
+}
+
 private func requireDomain(_ ok: Bool, _ msg: String) throws {
     if !ok { throw ExpressionError(msg) }
 }
@@ -313,8 +334,7 @@ private func literalValue(_ node: ExprNode, _ typ: String) throws -> EvalValue? 
     case integerLiteralType: return .num(try toNumber(node["integerLiteral"]))
     case decimalLiteralType: return .num(try toNumber(node["decimalLiteral"]))
     case booleanLiteralType:
-        let b = node["booleanLiteral"]
-        return .num(boolNum((b as? Bool) == true || (b as? String) == "true"))
+        return .num(boolNum(try booleanLiteralValue(node["booleanLiteral"])))
     case stringLiteralType:
         guard let s = node["stringLiteral"] as? String else {
             throw ExpressionError("StringLiteral is missing stringLiteral")

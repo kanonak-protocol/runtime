@@ -162,6 +162,13 @@ Literals: `IntegerLiteral`, `DecimalLiteral`, `BooleanLiteral` (→ `1`/`0`),
 `StringLiteral`, `UriLiteral` (→ a ref value; doubles as the identity leaf
 inside ordered comparisons).
 
+A `BooleanLiteral`'s `booleanLiteral` is read as `xsd:boolean`, its declared
+range, reads it: a JSON `true` or `false`, or one of its lexical forms `"true"`,
+`"false"`, `"1"` and `"0"`. Anything else, a missing value, a list, a number,
+`null` or any other string, is a loud error naming what it holds (1.9.1). Before
+1.9.1 every such value folded to `0`, and `"1"` did too
+([runtime#103](https://github.com/kanonak-protocol/runtime/issues/103)).
+
 List-family semantics are the SDK reference engine's, frozen as vectors:
 `Sum` on empty = 0; `Min`/`Max`/`Average`/`Median` on empty = loud error; `Count`
 type-agnostic; `Median` is the middle number once sorted, or on an even count
