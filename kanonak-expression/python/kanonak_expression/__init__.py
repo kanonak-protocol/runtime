@@ -165,6 +165,22 @@ def _bool(b: bool) -> float:
     return 1.0 if b else 0.0
 
 
+def _boolean_literal_value(node: ExprNode) -> bool:
+    """A BooleanLiteral's value, read as xsd:boolean reads it: the booleans, or the lexical forms true, false, 1 and 0.
+    Anything else is refused, since it was once read as false without a word (kanonak-protocol/runtime#103). A number
+    is refused even where Python would compare it equal to a boolean."""
+    if "booleanLiteral" not in node:
+        raise ExpressionError("BooleanLiteral is missing booleanLiteral")
+    raw = node["booleanLiteral"]
+    if raw is True or (isinstance(raw, str) and raw in ("true", "1")):
+        return True
+    if raw is False or (isinstance(raw, str) and raw in ("false", "0")):
+        return False
+    raise ExpressionError(
+        f'BooleanLiteral\'s booleanLiteral must be an xsd:boolean (true, false, "1" or "0"), got {json.dumps(raw)}'
+    )
+
+
 # ---------------------------------------------------------------------------
 # Dispatch — derived from the ontology, frozen.
 # ---------------------------------------------------------------------------
@@ -342,8 +358,7 @@ def _literal_value(node: ExprNode, typ: str) -> Optional[Value]:
     if typ == _DECIMAL_LITERAL:
         return float(node.get("decimalLiteral"))
     if typ == _BOOLEAN_LITERAL:
-        raw = node.get("booleanLiteral")
-        return _bool(raw is True or raw == "true")
+        return _bool(_boolean_literal_value(node))
     if typ == _STRING_LITERAL:
         s = node.get("stringLiteral")
         if not isinstance(s, str):

@@ -169,6 +169,18 @@ public final class Expression {
     private static boolean truthy(double n) { return n != 0.0; }
     private static double bool(boolean b) { return b ? 1.0 : 0.0; }
 
+    /** A BooleanLiteral's value, read as xsd:boolean reads it: the booleans, or the lexical forms true, false, 1 and 0.
+     * Anything else is refused, since it was once read as false without a word (kanonak-protocol/runtime#103). */
+    private static boolean booleanLiteralValue(Map<String, Object> node) {
+        if (!node.containsKey("booleanLiteral")) throw err("BooleanLiteral is missing booleanLiteral");
+        Object b = node.get("booleanLiteral");
+        if (b instanceof Boolean) return (Boolean) b;
+        if ("true".equals(b) || "1".equals(b)) return true;
+        if ("false".equals(b) || "0".equals(b)) return false;
+        String held = b instanceof String ? "\"" + b + "\"" : b == null ? "null" : kindOf(b);
+        throw err("BooleanLiteral's booleanLiteral must be an xsd:boolean (true, false, \"1\" or \"0\"), got " + held);
+    }
+
     private static void requireDomain(boolean ok, String msg) { if (!ok) throw err(msg); }
 
     private static double flooredMod(double a, double b) {
@@ -216,10 +228,7 @@ public final class Expression {
         switch (typ) {
             case INTEGER_LITERAL: return toNumber(node.get("integerLiteral"));
             case DECIMAL_LITERAL: return toNumber(node.get("decimalLiteral"));
-            case BOOLEAN_LITERAL: {
-                Object b = node.get("booleanLiteral");
-                return bool(Boolean.TRUE.equals(b) || "true".equals(b));
-            }
+            case BOOLEAN_LITERAL: return bool(booleanLiteralValue(node));
             case STRING_LITERAL: {
                 Object s = node.get("stringLiteral");
                 if (!(s instanceof String)) throw err("StringLiteral is missing stringLiteral");

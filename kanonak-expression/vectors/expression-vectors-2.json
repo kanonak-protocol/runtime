@@ -3033,6 +3033,64 @@
       },
       "env": { "xs": [1, {"ref": "example.org/colors/red"}, 3] },
       "expectError": true
+    },
+    {
+      "id": "boolean-literal-string-true",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": "true" },
+      "expected": 1
+    },
+    {
+      "id": "boolean-literal-string-false",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": "false" },
+      "expected": 0
+    },
+    {
+      "id": "boolean-literal-string-one",
+      "description": "xsd:boolean reads the lexical form 1 as true",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": "1" },
+      "expected": 1
+    },
+    {
+      "id": "boolean-literal-string-zero",
+      "description": "xsd:boolean reads the lexical form 0 as false",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": "0" },
+      "expected": 0
+    },
+    {
+      "id": "boolean-literal-missing-errors",
+      "description": "A BooleanLiteral with no booleanLiteral is refused, as a StringLiteral with no stringLiteral is, never read as false",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral" },
+      "expectError": true
+    },
+    {
+      "id": "boolean-literal-list-errors",
+      "description": "A list is no xsd:boolean value, even a list of one: the kernel reads an expression's own form, so a caller holding a value as a list unwraps it first",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": [true] },
+      "expectError": true
+    },
+    {
+      "id": "boolean-literal-number-errors",
+      "description": "A number is no xsd:boolean value; only the strings 1 and 0 are its lexical forms",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": 1 },
+      "expectError": true
+    },
+    {
+      "id": "boolean-literal-other-string-errors",
+      "description": "A string other than xsd:boolean's four lexical forms is refused",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": "yes" },
+      "expectError": true
+    },
+    {
+      "id": "boolean-literal-uppercase-errors",
+      "description": "xsd:boolean's lexical forms are lower-case",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": "TRUE" },
+      "expectError": true
+    },
+    {
+      "id": "boolean-literal-null-errors",
+      "description": "A null is no xsd:boolean value",
+      "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": null },
+      "expectError": true
     }
   ]
 }

@@ -31,7 +31,7 @@ meta:
   go_module_versions:
     canonical: "1.3.0"
     codec: "3.3.3"
-    expression: "1.9.0"
+    expression: "1.9.1"
     wire: "1.0.0"
   # Swift package version — the ROOT `v<ver>` tag (SwiftPM resolves ONLY root
   # semver tags; ONE version covers all four products — KanonakCanonical,
@@ -102,7 +102,10 @@ meta:
   # 3.12.0: expression 1.9.0, whose KanonakExpression exports normalize for a
   # host engine's Normalize, by Unicode's definitions of whitespace, case and a
   # code point (kanonak-protocol/runtime#100).
-  swift_package_version: "3.12.0"
+  # 3.12.1: expression 1.9.1, whose KanonakExpression folds a BooleanLiteral as
+  # xsd:boolean reads it and refuses any other value, once read as false
+  # (kanonak-protocol/runtime#103).
+  swift_package_version: "3.12.1"
   # GitHub Actions OIDC (no stored token) is preferred where supported. A workflow
   # using OIDC needs:  permissions: { id-token: write, contents: read, attestations: write }
   # All PUBLISH jobs run in the `production` GitHub environment (required by NuGet trusted

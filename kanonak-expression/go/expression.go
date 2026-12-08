@@ -209,6 +209,22 @@ func boolNum(b bool) float64 {
 	return 0
 }
 
+// booleanLiteralValue reads a BooleanLiteral's value as xsd:boolean reads it: the booleans, or the lexical forms true,
+// false, 1 and 0. Anything else is refused, since it was once read as false without a word (kanonak-protocol/runtime#103).
+func booleanLiteralValue(b interface{}, present bool) bool {
+	switch b {
+	case true, "true", "1":
+		return true
+	case false, "false", "0":
+		return false
+	}
+	if !present {
+		raise("BooleanLiteral is missing booleanLiteral")
+	}
+	raise("BooleanLiteral's booleanLiteral must be an xsd:boolean (true, false, \"1\" or \"0\"), got %#v", b)
+	return false
+}
+
 func requireDomain(ok bool, msg string) {
 	if !ok {
 		raise("%s", msg)
@@ -360,8 +376,8 @@ func literalValue(node Node) (Value, bool) {
 	case decimalLiteral:
 		return toNumber(node["decimalLiteral"]), true
 	case booleanLiteral:
-		b := node["booleanLiteral"]
-		return boolNum(b == true || b == "true"), true
+		b, present := node["booleanLiteral"]
+		return boolNum(booleanLiteralValue(b, present)), true
 	case stringLiteral:
 		s, ok := node["stringLiteral"].(string)
 		if !ok {
