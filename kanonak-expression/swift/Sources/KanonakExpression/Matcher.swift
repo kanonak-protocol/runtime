@@ -10,6 +10,9 @@ import Foundation
 /// A pattern's steps once its counts are written out: `a{3}` is three. A larger one is refused.
 private let maxSteps = 10_000
 
+/// A pattern's own length, which bounds the work of compiling it. A longer one is refused.
+private let maxLength = 10_000
+
 /// How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh.
 private let maxKept = 100_000
 
@@ -35,11 +38,11 @@ private struct Take {
 /// A whole text of one repeated character, such as a length limit, `^.{0,4000}$`: its count has no limit.
 private struct Whole {
     let step: Take
-    let least: Int
-    let most: Int?
+    let least: Int64
+    let most: Int64?
 
     func matches(_ input: String) -> Bool {
-        var count = 0
+        var count: Int64 = 0
         for c in input.unicodeScalars {
             if count == most || !step.takes(c.value) { return false }
             count += 1
@@ -160,7 +163,7 @@ private struct Compiler {
                 continue
             }
             if let steps = last {
-                if !current.sequence.isEmpty { try bounded(current.sequence.count + steps.count) }
+                if !current.sequence.isEmpty { try bounded(Int64(current.sequence.count + steps.count)) }
                 current.sequence += steps
             }
             last = nil
@@ -185,14 +188,14 @@ private struct Compiler {
         }
     }
 
-    func bounded(_ steps: Int) throws {
+    func bounded(_ steps: Int64) throws {
         if steps > maxSteps { throw refusal("more than \(maxSteps) steps once its counts are written out") }
     }
 
     func either(_ group: Group) throws -> [Step] {
         if group.alternatives.isEmpty { return group.sequence }
         let size = group.alternatives.reduce(group.sequence.count) { $0 + $1.count + 2 }
-        try bounded(size)
+        try bounded(Int64(size))
         var result: [Step] = []
         result.reserveCapacity(size)
         for steps in group.alternatives {
@@ -203,11 +206,12 @@ private struct Compiler {
         return result + group.sequence
     }
 
-    func repeating(_ steps: [Step], _ least: Int, _ most: Int?) throws -> [Step] {
-        let optional = most.map { ($0 - least) * (steps.count + 1) } ?? steps.count + 2
-        try bounded(least * steps.count + optional)
+    func repeating(_ steps: [Step], _ least: Int64, _ most: Int64?) throws -> [Step] {
+        let length = Int64(steps.count)
+        let size = least * length + (most.map { ($0 - least) * (length + 1) } ?? length + 2)
+        try bounded(size)
         var result: [Step] = []
-        result.reserveCapacity(least * steps.count + optional)
+        result.reserveCapacity(Int(size))
         if !steps.isEmpty { for _ in 0..<least { result += steps } }
         guard let most = most else {
             result.append(.orSkip(steps.count + 2))
@@ -215,7 +219,7 @@ private struct Compiler {
             result.append(.skip(-(steps.count + 1)))
             return result
         }
-        for left in stride(from: most - least, to: 0, by: -1) {
+        for left in stride(from: Int(most - least), to: 0, by: -1) {
             result.append(.orSkip(left * (steps.count + 1)))
             result += steps
         }
@@ -223,8 +227,8 @@ private struct Compiler {
     }
 
     /// A quantifier's bounds. A lazy one's `?` changes which match is found, never whether there is one.
-    mutating func readCount() throws -> (least: Int, most: Int?) {
-        let count: (Int, Int?)
+    mutating func readCount() throws -> (least: Int64, most: Int64?) {
+        let count: (Int64, Int64?)
         if take("*") {
             count = (0, nil)
         } else if take("+") {
@@ -238,7 +242,7 @@ private struct Compiler {
         return count
     }
 
-    mutating func readBraces() throws -> (Int, Int?) {
+    mutating func readBraces() throws -> (Int64, Int64?) {
         let bare = "bare '{' that is not a quantifier (write \\{)"
         _ = take("{")
         guard let least = try readNumber() else { throw refusal(bare) }
@@ -248,11 +252,11 @@ private struct Compiler {
         return (least, most)
     }
 
-    mutating func readNumber() throws -> Int? {
+    mutating func readNumber() throws -> Int64? {
         let start = at
-        var number = 0
+        var number: Int64 = 0
         while let c = next, c >= "0", c <= "9" {
-            number = min(number * 10 + Int(c.value - 48), 1_000_000_000)
+            number = min(number * 10 + Int64(c.value - 48), 1_000_000_000)
             at += 1
         }
         if at - start > 1 && characters[start] == "0" { throw refusal("a count that starts with 0") }
@@ -560,6 +564,7 @@ private final class Automaton {
 /// Compiles a pattern to its test, or throws what `refusal` makes of what puts it outside the subset.
 func compilePattern(_ pattern: String, refusal: @escaping (String) -> Error) throws -> (String) -> Bool {
     var compiler = Compiler(pattern, refusal)
+    if compiler.characters.count > maxLength { throw refusal("more than \(maxLength) characters") }
     try compiler.readFlags()
     if let whole = try compiler.readWhole() { return whole.matches }
     return Automaton(try compiler.readAlternatives(), compiler.edges).matches

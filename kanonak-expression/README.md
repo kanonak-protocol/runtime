@@ -240,6 +240,9 @@ that is the whole pattern after any flag but `m`, is counted, so
 doesn't trust should limit the text's length too, since 10,000 steps over a long
 text is still a lot of work.
 
+A pattern is also at most **10,000 characters** as written, which bounds the
+time to compile it in the same way.
+
 **Counting unit — pinned: code points.** `.` and quantifiers count Unicode
 code points in every port: an astral-plane character (a surrogate pair in
 UTF-16 hosts) is ONE `.`, and `.{3}` matches exactly three code points. This

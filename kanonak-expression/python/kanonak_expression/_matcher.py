@@ -15,6 +15,9 @@ from ._folding import FOLDING
 MAX_STEPS = 10_000
 """A pattern's steps once its counts are written out: ``a{3}`` is three. A larger one is refused."""
 
+_MAX_LENGTH = 10_000
+"""A pattern's own length, which bounds the work of compiling it. A longer one is refused."""
+
 _MAX_KEPT = 100_000
 """How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh."""
 
@@ -95,6 +98,8 @@ class _Compiler:
         """Where one of the pattern's ranges starts, or the character after one ends."""
 
     def compile(self) -> Union[_Whole, List[_Step]]:
+        if len(self._characters) > _MAX_LENGTH:
+            self._refuse(f"more than {_MAX_LENGTH} characters")
         self._read_flags()
         self._add_edges(_LINE_FEED)
         self._add_edges(_WORD_RANGES)
@@ -195,6 +200,8 @@ class _Compiler:
         return first + second
 
     def _either(self, alternatives: List[List[_Step]]) -> List[_Step]:
+        if len(alternatives) == 1:
+            return alternatives[0]
         size = sum(len(steps) + 2 for steps in alternatives) - 2
         self._bounded(size)
         result: List[_Step] = []

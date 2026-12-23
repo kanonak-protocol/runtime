@@ -17,6 +17,9 @@ namespace Kanonak.Expression
         /// <summary>A pattern's steps once its counts are written out: <c>a{3}</c> is three. A larger one is refused.</summary>
         const int MaxSteps = 10_000;
 
+        /// <summary>A pattern's own length, which bounds the work of compiling it. A longer one is refused.</summary>
+        const int MaxLength = 10_000;
+
         /// <summary>How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh.</summary>
         const int MaxKept = 100_000;
 
@@ -112,6 +115,7 @@ namespace Kanonak.Expression
         internal static Func<string, bool> Compile(string pattern, Func<string, Exception> refusal)
         {
             var compiler = new Compiler(pattern, refusal);
+            if (compiler.characters.Length > MaxLength) throw refusal("more than " + MaxLength + " characters");
             compiler.ReadFlags();
             Whole whole = compiler.ReadWhole();
             if (whole != null) return whole.Matches;
@@ -138,7 +142,7 @@ namespace Kanonak.Expression
 
         sealed class Compiler
         {
-            readonly int[] characters;
+            internal readonly int[] characters;
             readonly Func<string, Exception> refusal;
             int at;
             string flags = "";

@@ -19,6 +19,9 @@ import (
 // maxSteps is the most steps a pattern has once its counts are written out: a{3} is three. A larger one is refused.
 const maxSteps = 10_000
 
+// maxLength is a pattern's own length, which bounds the work of compiling it. A longer one is refused.
+const maxLength = 10_000
+
 // maxKept is how much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts
 // afresh.
 const maxKept = 100_000
@@ -120,11 +123,11 @@ func (s *step) takes(c rune) bool { return holds(s.ranges, c) != s.negated }
 // whole is a whole text of one repeated character, such as a length limit, ^.{0,4000}$: its count has no limit.
 type whole struct {
 	step        step
-	least, most int
+	least, most int64
 }
 
 func (w *whole) matches(input string) bool {
-	count := 0
+	count := int64(0)
 	for _, c := range input {
 		if count++; count > w.most && w.most != unbounded || !w.step.takes(c) {
 			return false
@@ -273,7 +276,7 @@ func (c *compiler) readAlternatives() []step {
 	}
 }
 
-func (c *compiler) bounded(steps int) {
+func (c *compiler) bounded(steps int64) {
 	if steps > maxSteps {
 		c.refuse("more than %d steps once its counts are written out", maxSteps)
 	}
@@ -283,7 +286,7 @@ func (c *compiler) joined(first, second []step) []step {
 	if len(first) == 0 {
 		return second
 	}
-	c.bounded(len(first) + len(second))
+	c.bounded(int64(len(first) + len(second)))
 	return append(first[:len(first):len(first)], second...)
 }
 
@@ -292,7 +295,7 @@ func (c *compiler) either(alternatives [][]step) []step {
 	for _, steps := range alternatives {
 		size += len(steps) + 2
 	}
-	c.bounded(size)
+	c.bounded(int64(size))
 	last := len(alternatives) - 1
 	if last == 0 {
 		return alternatives[0]
@@ -306,16 +309,17 @@ func (c *compiler) either(alternatives [][]step) []step {
 	return append(result, alternatives[last]...)
 }
 
-func (c *compiler) repeat(steps []step, least, most int) []step {
-	optional := len(steps) + 2
+func (c *compiler) repeat(steps []step, least, most int64) []step {
+	length := int64(len(steps))
+	optional := length + 2
 	if most != unbounded {
-		optional = (most - least) * (len(steps) + 1)
+		optional = (most - least) * (length + 1)
 	}
-	size := least*len(steps) + optional
+	size := least*length + optional
 	c.bounded(size)
 	result := make([]step, 0, size)
 	if len(steps) > 0 {
-		for i := 0; i < least; i++ {
+		for i := int64(0); i < least; i++ {
 			result = append(result, steps...)
 		}
 	}
@@ -324,7 +328,7 @@ func (c *compiler) repeat(steps []step, least, most int) []step {
 		result = append(result, steps...)
 		return append(result, skip(-(len(steps) + 1)))
 	}
-	for left := most - least; left > 0; left-- {
+	for left := int(most - least); left > 0; left-- {
 		result = append(result, orSkip(left*(len(steps)+1)))
 		result = append(result, steps...)
 	}
@@ -332,7 +336,7 @@ func (c *compiler) repeat(steps []step, least, most int) []step {
 }
 
 // readCount reads a quantifier's bounds. A lazy one's ? changes which match is found, never whether there is one.
-func (c *compiler) readCount() (least, most int) {
+func (c *compiler) readCount() (least, most int64) {
 	switch {
 	case c.take('*'):
 		least, most = 0, unbounded
@@ -347,7 +351,7 @@ func (c *compiler) readCount() (least, most int) {
 	return least, most
 }
 
-func (c *compiler) readBraces() (least, most int) {
+func (c *compiler) readBraces() (least, most int64) {
 	const bare = `bare '{' that is not a quantifier (write \{)`
 	c.take('{')
 	least, found := c.readNumber()
@@ -369,10 +373,10 @@ func (c *compiler) readBraces() (least, most int) {
 	return least, most
 }
 
-func (c *compiler) readNumber() (number int, found bool) {
+func (c *compiler) readNumber() (number int64, found bool) {
 	start := c.at
 	for c.peek() >= '0' && c.peek() <= '9' {
-		number = min(number*10+int(c.peek()-'0'), 1_000_000_000)
+		number = min(number*10+int64(c.peek()-'0'), 1_000_000_000)
 		c.at++
 	}
 	if c.at-start > 1 && c.characters[start] == '0' {
@@ -752,6 +756,9 @@ func (m *matcher) reach(state *matchState, after neighbour) (reached []int, atEn
 // compilePattern compiles a pattern to its test, or raises an *Error naming what puts it outside the subset.
 func compilePattern(pattern string) func(input string) bool {
 	c := &compiler{pattern: pattern, characters: []rune(pattern), edges: []rune{0}}
+	if len(c.characters) > maxLength {
+		c.refuse("more than %d characters", maxLength)
+	}
 	c.readFlags()
 	c.addEdges(lineFeed)
 	c.addEdges(wordRanges)

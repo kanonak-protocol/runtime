@@ -24,6 +24,8 @@ import java.util.function.Predicate;
 final class Matcher {
     /** A pattern's steps once its counts are written out: {@code a{3}} is three. A larger one is refused. */
     private static final int MAX_STEPS = 10_000;
+    /** A pattern's own length, which bounds the work of compiling it. A longer one is refused. */
+    private static final int MAX_LENGTH = 10_000;
     /** How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh. */
     private static final int MAX_KEPT = 100_000;
 
@@ -90,6 +92,7 @@ final class Matcher {
     /** Compiles a pattern to its test, or throws what {@code refusal} makes of what puts it outside the subset. */
     static Predicate<String> compile(String pattern, Function<String, RuntimeException> refusal) {
         Compiler compiler = new Compiler(pattern, refusal);
+        if (compiler.characters.length > MAX_LENGTH) throw refusal.apply("more than " + MAX_LENGTH + " characters");
         compiler.readFlags();
         Whole whole = compiler.readWhole();
         if (whole != null) return whole::matches;

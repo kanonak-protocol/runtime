@@ -23,6 +23,8 @@ const skip = (distance: number): Step => ({ kind: 'skip', distance });
 
 /** A pattern's steps once its counts are written out: `a{3}` is three. A larger one is refused. */
 const MAX_STEPS = 10_000;
+/** A pattern's own length, which bounds the work of compiling it. A longer one is refused. */
+const MAX_LENGTH = 10_000;
 /** How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh. */
 const MAX_KEPT = 100_000;
 
@@ -76,6 +78,7 @@ class Compiler {
   }
 
   compile(): Whole | Step[] {
+    if (this.characters.length > MAX_LENGTH) this.refuse(`more than ${MAX_LENGTH} characters`);
     this.readFlags();
     for (const [low, high] of WORD_RANGES) this.edges.add(low).add(high + 1);
     return this.readWhole() ?? this.readAlternatives();
@@ -175,6 +178,7 @@ class Compiler {
   }
 
   private either(alternatives: Step[][]): Step[] {
+    if (alternatives.length === 1) return alternatives[0]!;
     const size = alternatives.reduce((sum, steps) => sum + steps.length + 2, -2);
     this.bounded(size);
     const result: Step[] = [];

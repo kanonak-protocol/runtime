@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// A pattern's steps once its counts are written out: `a{3}` is three. A larger one is refused.
 const MAX_STEPS: u64 = 10_000;
 
+/// A pattern's own length, which bounds the work of compiling it. A longer one is refused.
+const MAX_LENGTH: usize = 10_000;
+
 /// How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh.
 const MAX_KEPT: usize = 100_000;
 
@@ -692,6 +695,9 @@ impl Matcher {
     /// Compiles a pattern, or gives what puts it outside the subset.
     pub(crate) fn new(pattern: &str) -> Result<Matcher, Refusal> {
         let mut compiler = Compiler::new(pattern);
+        if compiler.characters.len() > MAX_LENGTH {
+            return Err(format!("more than {MAX_LENGTH} characters"));
+        }
         compiler.read_flags()?;
         if let Some(whole) = compiler.read_whole()? {
             return Ok(Matcher::Whole(whole));
