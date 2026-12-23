@@ -3,7 +3,8 @@
 Runs the same random inputs through a library in all seven languages, and fails when any two ports answer differently
 any port crashes, or one takes far too long. The shared vectors hold the cases someone thought of. This finds the others.
 
-It covers `kanonak-canonical`, each carrier's lexical form, and whole packages through the canonical form and hash, and in
+It covers `kanonak-canonical`, each carrier's lexical form, and whole packages through the canonical form and hash; in
+`kanonak-codec`, nodes hashed, written, read and matched to a class or an enumeration's member; and in
 `kanonak-expression`, the patterns of `Matches`, whole expression trees, by `evaluate`, `explain` and `align`, and the two
 functions a host calls itself, `normalize` and `concat`.
 
@@ -39,6 +40,9 @@ its UTF-8, so no port's own reading of JSON or of a line comes into it.
 |---|---|
 | `lexical {carrier} {text}` | a value to canonicalize for that carrier |
 | `form {n} ({uri} {statements}){n}` | a package of n subjects |
+| `package {label or -} {json}` | a list of nodes, for `kanonak-codec` to hash as a package |
+| `write {json}`, `read {json}` | a node to serialize, or JSON to deserialize |
+| `is {type} {json}`, `member {uri}` | a node to match to a class, or a reference to an enumeration's member |
 | `matches {pattern} {n} {text}{n}` | n texts to test against a pattern |
 | `evaluate {bindings} {closures} {node}` | an expression, the variables the host binds, and the closures its orderings use |
 | `near {bindings} {closures} {node}` | the same, for `Exp`, `Ln`, `Log10` and `Power`, whose last digits are each language's own |
@@ -48,6 +52,10 @@ its UTF-8, so no port's own reading of JSON or of a line comes into it.
 `{statements}` is `{n} ({predicate} {value}){n}`, and `{value}` is one of `l {datatype} {text}`, `w {text}` (raw),
 `r {uri}`, `e {name or -} {statements}` (embedded) and `i {n} {value}{n}` (a list).
 
+`{json}` is one of a text, `j` and a number's own text in hex, `t`, `f`, `z` (null), `l {n} {json}{n}` (a list) and
+`o {n} ({name} {json}){n}` (an object). Every node is read by one schema, which `codec.mjs` holds and each driver is given
+as its third argument, a file of JSON. Numbers are ones that every language's own JSON reader holds exactly.
+
 In an expression, a `{term}` is one of a text, `d` and a number's 64 bits in hex, `t` or `f`, `l {n} {term}{n}` (a list),
 `r {uri}` (a reference) and `{node}`, which is `n {type} {n} ({field} {term}){n}`. `{bindings}` is `{n} ({name} {term}){n}`,
 and `{closures}` is `{n} ({property} {n} ({from} {n} {to}{n}){n}){n}`. The host resolves a `VarRef` to its binding, and
@@ -55,9 +63,12 @@ and `{closures}` is `{n} ({property} {n} ({from} {n} {to}{n}){n}){n}`. The host 
 
 | Outcome line | |
 |---|---|
-| `={hex}`, and the hash after it for a package | the canonical text, a `1` or a `0` for each text tested, or an expression's trace, or the list of `concat` |
+| `={hex}`, and the hash after it for a package | the canonical text, a `1` or a `0` for each text tested, an expression's trace, the list of `concat`, or what a codec gave |
 | `!` | refused, by the error the port documents for that |
 | `?{error}` | any other error, which always fails the run |
+
+What a codec gives is `{json}`, an object's fields sorted by name. For `read` it's the names in `$extra`, the node serialized
+again, and its canonical form or `-`. One number written two ways, such as `5` and `5.0`, is one number.
 
 A trace is `{type} {value} {left reference or -} {right reference or -} {n} {trace}{n}`, with `nan` for any NaN. The driver
 fails the run where `evaluate` and `explain` disagree, or `align` refuses an expression's own trace.

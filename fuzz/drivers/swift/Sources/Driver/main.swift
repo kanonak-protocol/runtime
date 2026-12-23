@@ -1,5 +1,6 @@
 import Foundation
 import KanonakCanonical
+import KanonakCodec
 import KanonakExpression
 
 func text(_ token: Substring) -> String {
@@ -55,6 +56,23 @@ struct Reader {
         }
     }
 
+    /// A JSON value, its numbers held by their own text.
+    mutating func json() -> Any {
+        let token = token()
+        switch token.first {
+        case "x": return text(token)
+        case "j": return JSONNumber(text(token))
+        case "t": return true
+        case "f": return false
+        case "z": return NSNull()
+        case "l": return many { $0.json() }
+        case "o": return [String: Any](uniqueKeysWithValues: many { ($0.string(), $0.json()) })
+        default: fatalError("no JSON starts with \(token)")
+        }
+    }
+
+    mutating func node() -> [String: Any] { json() as! [String: Any] }
+
     mutating func bound() -> EvalValue {
         let token = token()
         switch token.first {
@@ -101,6 +119,53 @@ func written(_ value: EvalValue) -> String {
 func traced(_ trace: TraceNode) -> String {
     let own = [hexed(trace.type), written(trace.value), hexed(trace.leftRef), hexed(trace.rightRef), String(trace.children.count)]
     return (own + trace.children.map(traced)).joined(separator: " ")
+}
+
+func wire(_ value: Any) throws -> String {
+    switch value {
+    case is NSNull: return "z"
+    case let held as Bool: return held ? "t" : "f"
+    case let string as String: return hexed(string)
+    case let items as [Any]: return (["l \(items.count)"] + (try items.map(wire))).joined(separator: " ")
+    case let node as [String: Any]:
+        let fields = try node.map { "\(hexed($0.key)) \(try wire($0.value))" }.sorted()
+        return (["o \(fields.count)"] + fields).joined(separator: " ")
+    default: return "j" + encode(try writeJSON(value)).dropFirst()
+    }
+}
+
+let schema = try CodecSchema.fromJSON(try String(contentsOfFile: CommandLine.arguments[3], encoding: .utf8))
+
+func packageOf(_ label: String?) -> PackageContext {
+    PackageContext(publisher: "example.com", packageName: "data", version: "1.0.0", label: label)
+}
+
+func isCodecRefusal(_ error: Error) -> Bool { error is CodecError || error is CanonicalError }
+
+/// The outcome of a line about a codec, or nil for any other line.
+func coded(_ what: Substring, _ reader: inout Reader) throws -> String? {
+    switch what {
+    case "package":
+        let label = reader.token()
+        let pkg = packageOf(label == "-" ? nil : text(label))
+        let nodes = reader.json() as! [[String: Any]]
+        return "\(encode(try canonicalForm(nodes, schema: schema, pkg: pkg))) \(try contentHash(nodes, schema: schema, pkg: pkg))"
+    case "write": return encode(try wire(try serialize(reader.node(), schema: schema)))
+    case "read":
+        let node = try deserialize(reader.node(), schema: schema)
+        let extra = (node["$extra"] as? [String: Any] ?? [:]).keys.map { hexed($0) }.sorted()
+        var hashed: String?
+        do { hashed = try canonicalForm([node], schema: schema, pkg: packageOf(nil)) } catch where isCodecRefusal(error) {}
+        let written = try wire(try serialize(node, schema: schema))
+        return encode((["l \(extra.count)"] + extra + [written, hexed(hashed)]).joined(separator: " "))
+    case "is":
+        let classUri = reader.string()
+        return encode(try typeMatches(reader.node(), classUri: classUri, schema: schema) ? "1" : "0")
+    case "member":
+        guard let found = enumMember(reader.string(), schema: schema) else { return encode("-") }
+        return encode(try wire([found.enumType, found.uri, found.member.label ?? NSNull()] as [Any]))
+    default: return nil
+    }
 }
 
 struct Disagreement: Error {}
@@ -151,6 +216,7 @@ func result(_ line: Substring) throws -> String {
         let carrier = Carrier(rawValue: String(reader.token()))!
         return encode(try canonicalScalarLexical(carrier, text(reader.token())))
     }
+    if let outcome = try coded(what, &reader) { return outcome }
     if what == "evaluate" || what == "near" { return try evaluated(&reader) }
     if what == "concat" {
         return encode(written(.list(try concat(reader.many { ConcatPart(type: $0.string(), value: $0.bound()) }))))
@@ -169,9 +235,7 @@ func result(_ line: Substring) throws -> String {
 func outcome(_ line: Substring) -> String {
     do {
         return try result(line)
-    } catch is CanonicalError {
-        return "!"
-    } catch is ExpressionError {
+    } catch where isCodecRefusal(error) || error is ExpressionError {
         return "!"
     } catch {
         return "?\(type(of: error))"

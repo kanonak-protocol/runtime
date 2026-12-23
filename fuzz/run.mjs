@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import * as canonical from './canonical.mjs';
+import * as codec from './codec.mjs';
 import { compare, gone, report } from './compare.mjs';
 import * as expressions from './expressions.mjs';
 import * as host from './host.mjs';
@@ -20,6 +21,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'fuzz', '.out');
 /** Many times what any port needs, and less than host.mjs's long texts take one whose work grows with their square. */
 const SECONDS = 60;
+const SCHEMA = join(OUT, 'schema.json');
 
 const { values: options } = parseArgs({
   options: {
@@ -58,7 +60,7 @@ async function outcomes(name, inputs, count) {
   for (const command of PORTS[name].build) await execute(name, placed(command));
   const results = join(out, 'results.txt');
   rmSync(results, { force: true });
-  await execute(name, [...placed(PORTS[name].run), inputs, results], SECONDS);
+  await execute(name, [...placed(PORTS[name].run), inputs, results, SCHEMA], SECONDS);
   const lines = readFileSync(results, 'utf8').trimEnd().split('\n');
   if (lines.length !== count) throw new Error(`${name} gave ${lines.length} results for ${count} inputs`);
   return lines;
@@ -66,7 +68,8 @@ async function outcomes(name, inputs, count) {
 
 console.log(`seed ${seed}, ${options.count} inputs of each kind, ports ${names.join(', ')}`);
 mkdirSync(OUT, { recursive: true });
-const inputs = [canonical, patterns, expressions, host].flatMap(({ generate }) => generate(seed, Number(options.count)));
+writeFileSync(SCHEMA, JSON.stringify(codec.SCHEMA));
+const inputs = [canonical, codec, patterns, expressions, host].flatMap(({ generate }) => generate(seed, Number(options.count)));
 const file = join(OUT, 'inputs.txt');
 writeFileSync(file, inputs.join('\n') + '\n');
 

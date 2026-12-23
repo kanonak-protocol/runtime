@@ -1,11 +1,13 @@
+import json
 import struct
 import sys
 from pathlib import Path
 
-for library in ("kanonak-canonical", "kanonak-expression"):
+for library in ("kanonak-canonical", "kanonak-codec", "kanonak-expression"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / library / "python"))
 
 import kanonak_canonical as canonical
+import kanonak_codec as codec
 import kanonak_expression as expression
 
 
@@ -46,6 +48,23 @@ class Reader:
         if kind == "n":
             return {"type": text(self.token()), **dict(self.many(lambda: (text(self.token()), self.term())))}
         raise TypeError(f"no term starts with {token}")
+
+    def json(self):
+        token = self.token()
+        kind = token[0]
+        if kind == "x":
+            return text(token)
+        if kind == "j":
+            return json.loads(text(token))
+        if kind in "tf":
+            return kind == "t"
+        if kind == "z":
+            return None
+        if kind == "l":
+            return self.many(self.json)
+        if kind == "o":
+            return dict(self.many(lambda: (text(self.token()), self.json())))
+        raise TypeError(f"no JSON starts with {token}")
 
     def value(self):
         kind = self.token()
@@ -96,11 +115,13 @@ class Disagreement(Exception):
     pass
 
 
-def attempt(run):
+def attempt(run, refusal=expression.ExpressionError):
     try:
         return run()
-    except expression.ExpressionError:
-        return None
+    except Exception as error:
+        if type(error) is refusal:
+            return None
+        raise
 
 
 def evaluated(reader):
@@ -139,6 +160,58 @@ def evaluated(reader):
     return encode(traced(trace))
 
 
+def wire(value):
+    if value is None:
+        return "z"
+    if isinstance(value, bool):
+        return "t" if value else "f"
+    if isinstance(value, str):
+        return hexed(value)
+    if isinstance(value, (int, float)):
+        return "j" + hexed(json.dumps(value))[1:]
+    if isinstance(value, list):
+        return " ".join(["l", str(len(value)), *map(wire, value)])
+    if isinstance(value, dict):
+        return " ".join(["o", str(len(value)), *sorted(f"{hexed(name)} {wire(held)}" for name, held in value.items())])
+    raise TypeError(f"{value!r} is no JSON")
+
+
+PACKAGE = {"publisher": "example.com", "packageName": "data", "version": "1.0.0"}
+
+
+def packaged(reader):
+    label = reader.token()
+    pkg = PACKAGE if label == "-" else {**PACKAGE, "label": text(label)}
+    nodes = reader.json()
+    return f"{encode(codec.canonical_form(nodes, SCHEMA, pkg))} {codec.content_hash(nodes, SCHEMA, pkg)}"
+
+
+def read(reader):
+    node = codec.deserialize(reader.json(), SCHEMA)
+    hashed = attempt(lambda: codec.canonical_form([node], SCHEMA, PACKAGE), ValueError)
+    extra = sorted(node.get("$extra", {}), key=lambda name: name.encode("utf-8"))
+    return encode(" ".join([wire(extra), wire(codec.serialize(node, SCHEMA)), reference(hashed)]))
+
+
+def matches_type(reader):
+    type_uri = text(reader.token())
+    return encode("1" if codec.type_matches(reader.json(), type_uri, SCHEMA) else "0")
+
+
+def member(reader):
+    found = codec.enum_member(SCHEMA, text(reader.token()))
+    return encode("-" if found is None else wire([found.enum_type, found.uri, found.member.get("label")]))
+
+
+CODEC = {
+    "package": packaged,
+    "write": lambda reader: encode(wire(codec.serialize(reader.json(), SCHEMA))),
+    "read": read,
+    "is": matches_type,
+    "member": member,
+}
+
+
 def result(line):
     reader = Reader(line.split(" "))
     what = reader.token()
@@ -147,6 +220,8 @@ def result(line):
         return encode("".join(reader.many(lambda: "1" if test(text(reader.token())) else "0")))
     if what == "lexical":
         return encode(canonical.canonical_scalar_lexical(canonical.Carrier(reader.token()), text(reader.token())))
+    if what in CODEC:
+        return CODEC[what](reader)
     if what in ("evaluate", "near"):
         return evaluated(reader)
     if what == "concat":
@@ -162,9 +237,10 @@ def outcome(line):
     try:
         return result(line)
     except Exception as error:
-        refusal = ValueError if line.startswith(("lexical ", "form ")) else expression.ExpressionError
+        refusal = expression.ExpressionError if line.startswith(("matches ", "evaluate ", "near ", "normalize ", "concat ")) else ValueError
         return "!" if type(error) is refusal else f"?{type(error).__name__}"
 
 
+SCHEMA = json.loads(Path(sys.argv[3]).read_text("utf-8"))
 lines = Path(sys.argv[1]).read_text("utf-8").splitlines()
 Path(sys.argv[2]).write_text("".join(outcome(line) + "\n" for line in lines), "utf-8")

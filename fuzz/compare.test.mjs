@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { generate } from './canonical.mjs';
+import * as codec from './codec.mjs';
 import { compare, gone, report } from './compare.mjs';
 import * as expressions from './expressions.mjs';
 import * as host from './host.mjs';
@@ -10,6 +11,7 @@ import { KNOWN } from './known.mjs';
 import * as patterns from './patterns.mjs';
 
 const hex = (text) => Buffer.from(text, 'utf8').toString('hex');
+const hashed = (text, of = text) => `${accepts(text)} sha256:${createHash('sha256').update(of, 'utf8').digest('hex')}`;
 const lexical = (carrier, text) => `lexical ${carrier} x${hex(text)}`;
 const accepts = (text) => `=${hex(text)}`;
 const PORTS = ['typescript', 'python', 'rust', 'go', 'java', 'csharp', 'swift'];
@@ -34,11 +36,24 @@ test('a difference with no issue is unexplained, and its report shows the input 
   for (const part of ['\\u00071', 'go: "2"', 'typescript, python, rust, java, csharp, swift: "1"']) assert.ok(said.includes(part), said);
 });
 
+const json = (value) => {
+  if (value === null) return 'z';
+  if (typeof value === 'number') return `j${hex(String(value))}`;
+  if (typeof value === 'string') return /^#/.test(value) ? `j${hex(value.slice(1))}` : `x${hex(value)}`;
+  if (Array.isArray(value)) return ['l', value.length, ...value.map(json)].join(' ');
+  return ['o', Object.keys(value).length, ...Object.entries(value).map(([name, held]) => `x${hex(name)} ${json(held)}`)].join(' ');
+};
+const PART = { $type: 'example.com/shop@1.2.0/Part' };
+const packaged = (fields) => `package - ${json([{ ...PART, ...fields }])}`;
+const write = (fields) => `write ${json({ ...PART, ...fields })}`;
+const wrote = (fields) => accepts(json({ ...PART, ...fields }));
+
 test('each known difference is explained by its own issue', () => {
   const cases = [
     [111, lexical('string', '\u06e1\u089a'), answers(accepts('\u089a\u06e1'), { java: accepts('\u06e1\u089a') })],
+    [111, `read ${json({ ...PART, label: '\u06e1\u089a' })}`, answers(accepts(json(['\u089a\u06e1'])), { java: accepts(json(['\u06e1\u089a'])) })],
   ];
-  assert.deepEqual(cases.map(([issue]) => issue), KNOWN.map((k) => k.issue), 'every known issue has a case here');
+  assert.deepEqual([...new Set(cases.map(([issue]) => issue))], KNOWN.map((k) => k.issue), 'every known issue has a case here');
   for (const [issue, line, byPort] of cases) {
     const [difference] = compared(line, byPort);
     assert.deepEqual(difference.issues, [issue]);
@@ -57,12 +72,12 @@ test('a known issue explains only its own port and its own difference', () => {
     [lexical('string', 'a'), answers(accepts('a'), { swift: accepts('b') })],
     [lexical('string', 'a'), answers(accepts('a'), { csharp: '?ArgumentException' })],
     [normalize('to-upper', '\u03b9\u0308\u0301'), answers(accepts('\u0399\u0308\u0301'), { swift: accepts('\u03aa\u0301') })],
+    [packaged({ label: 'a', size: 5, count: [], $types: [PART.$type, null] }), answers(hashed('a'), { typescript: hashed('b') })],
   ];
   for (const [line, byPort] of cases) assert.equal(compared(line, byPort)[0].unexplained, true, line);
 });
 
 const form = (text) => `form 1 x${hex(text)} 0`;
-const hashed = (text, of = text) => `${accepts(text)} sha256:${createHash('sha256').update(of, 'utf8').digest('hex')}`;
 const [ordered, unordered] = ['\u089a\u06e1', '\u06e1\u089a'];
 
 test('no issue explains a wrong hash', () => {
@@ -91,7 +106,7 @@ test('an issue that no difference shows is gone', () => {
 });
 
 test('a seed gives the same inputs every time, and another seed gives others', () => {
-  for (const each of [generate, patterns.generate, expressions.generate, host.generate]) {
+  for (const each of [generate, codec.generate, patterns.generate, expressions.generate, host.generate]) {
     assert.deepEqual(each(7, 20), each(7, 20));
     assert.notDeepEqual(each(7, 20), each(8, 20));
   }
@@ -113,6 +128,24 @@ test('only a near input lets the last digits differ, and only the last digits', 
   for (const odd of [off, trace('nan'), trace(bits(Infinity)), trace(`x${hex('-1.5')}`), '!', '?panic']) {
     assert.equal(compared(expression('near'), answers(exact, { go: odd }))[0].unexplained, true, odd);
   }
+});
+
+test('one JSON number written two ways is no difference, and two numbers are', () => {
+  for (const [one, other] of [['5', '5.0'], ['800', '8E+2'], ['-0', '0'], ['1.5e-7', '0.00000015'], ['100', '1.00e2']]) {
+    assert.deepEqual(compared(write({ size: 1 }), answers(wrote({ size: `#${one}` }), { java: wrote({ size: `#${other}` }) })), [], one);
+  }
+  for (const [one, other] of [['5', '-5'], ['5', '50'], ['0.5', '5'], ['1e21', '1e22'], ['5', '"5"']]) {
+    const held = other.startsWith('"') ? other.slice(1, -1) : `#${other}`;
+    assert.equal(compared(write({ size: 1 }), answers(wrote({ size: `#${one}` }), { java: wrote({ size: held }) }))[0].unexplained, true, other);
+  }
+});
+
+test('random packages are read by every class, and reach every field, of the schema they are drawn from', () => {
+  const lines = codec.generate(105, 3000).join(' ');
+  const classes = Object.values(codec.SCHEMA.classes);
+  const wanted = [...classes.map(({ typeUri }) => typeUri), ...classes.flatMap(({ props }) => Object.keys(props))];
+  assert.ok(wanted.includes('__proto__'));
+  assert.deepEqual(wanted.filter((name) => !lines.includes(` x${hex(name)} `)), []);
 });
 
 test("a report shows an expression, its bindings and each port's trace as a person reads them", () => {

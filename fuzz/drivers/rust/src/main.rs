@@ -2,11 +2,12 @@ use kanonak_canonical::{
     canonical_form, canonical_hash, canonical_scalar_lexical, carrier_of, CanonError, Carrier, Package, Statement,
     Subject, Value,
 };
+use kanonak_codec::{content_hash, deserialize, enum_member, serialize, type_matches, CodecError};
 use kanonak_expression::{
     align, concat, evaluate_with_options, explain, normalize, ClosureTable, ConcatPart, EvalOptions, EvalValue,
     ExpressionError, MatchesPattern, NormalizeKind, TraceNode,
 };
-use serde_json::{Map, Value as Json};
+use serde_json::{json, Map, Value as Json};
 use std::collections::HashMap;
 use std::panic::catch_unwind;
 
@@ -63,6 +64,24 @@ impl Reader<'_> {
         }
     }
 
+    fn json(&mut self) -> Json {
+        let token = self.token().to_owned();
+        match &token[..1] {
+            "x" => Json::from(text(&token)),
+            "j" => serde_json::from_str(&text(&token)).unwrap(),
+            "t" => Json::from(true),
+            "f" => Json::from(false),
+            "z" => Json::Null,
+            "l" => Json::from(self.many(Self::json)),
+            "o" => Json::from(self.many(|r| (r.text(), r.json())).into_iter().collect::<Map<_, _>>()),
+            _ => panic!("no JSON starts with {token}"),
+        }
+    }
+
+    fn node(&mut self) -> Map<String, Json> {
+        object(self.json())
+    }
+
     fn bound(&mut self) -> EvalValue {
         let token = self.token().to_owned();
         match &token[..1] {
@@ -111,6 +130,86 @@ impl From<ExpressionError> for Refused {
     fn from(_: ExpressionError) -> Self {
         Refused
     }
+}
+
+impl From<CodecError> for Refused {
+    fn from(_: CodecError) -> Self {
+        Refused
+    }
+}
+
+fn object(value: Json) -> Map<String, Json> {
+    match value {
+        Json::Object(node) => node,
+        other => panic!("{other} is no node"),
+    }
+}
+
+fn wire(value: &Json) -> String {
+    match value {
+        Json::Null => "z".to_owned(),
+        Json::Bool(held) => if *held { "t" } else { "f" }.to_owned(),
+        Json::String(string) => hexed(string),
+        Json::Number(number) => hexed(&number.to_string()).replacen('x', "j", 1),
+        Json::Array(items) => {
+            let count = items.len();
+            let items: String = items.iter().map(|item| format!(" {}", wire(item))).collect();
+            format!("l {count}{items}")
+        }
+        Json::Object(node) => {
+            let mut fields: Vec<String> = node.iter().map(|(name, held)| format!(" {} {}", hexed(name), wire(held))).collect();
+            fields.sort();
+            format!("o {}{}", fields.len(), fields.concat())
+        }
+    }
+}
+
+fn package() -> Json {
+    json!({ "publisher": "example.com", "packageName": "data", "version": "1.0.0" })
+}
+
+/// The outcome of a line about a codec, or `None` for any other line.
+fn coded(what: &str, reader: &mut Reader, schema: &Json) -> Option<Result<String, Refused>> {
+    let outcome = match what {
+        "package" => packaged(reader, schema),
+        "write" => serialize(&reader.node(), schema).map(|node| encode(&wire(&Json::Object(node)))).map_err(Refused::from),
+        "read" => read(&reader.node(), schema),
+        "is" => {
+            let class_uri = reader.text();
+            type_matches(&reader.node(), &class_uri, schema)
+                .map(|matches| encode(if matches { "1" } else { "0" }))
+                .map_err(Refused::from)
+        }
+        "member" => Ok(encode(&match enum_member(schema, &reader.text()) {
+            Some(found) => wire(&json!([found.enum_type, found.uri, found.member["label"]])),
+            None => "-".to_owned(),
+        })),
+        _ => return None,
+    };
+    Some(outcome)
+}
+
+fn packaged(reader: &mut Reader, schema: &Json) -> Result<String, Refused> {
+    let mut pkg = package();
+    match reader.token() {
+        "-" => {}
+        label => pkg["label"] = Json::from(text(label)),
+    }
+    let nodes: Vec<_> = match reader.json() {
+        Json::Array(nodes) => nodes.into_iter().map(object).collect(),
+        other => panic!("{other} is no package"),
+    };
+    let form = kanonak_codec::canonical_form(&nodes, schema, &pkg)?;
+    Ok(format!("{} {}", encode(&form), content_hash(&nodes, schema, &pkg)?))
+}
+
+fn read(json: &Map<String, Json>, schema: &Json) -> Result<String, Refused> {
+    let node = deserialize(json, schema)?;
+    let mut extra: Vec<&String> = node.get("$extra").and_then(Json::as_object).map_or(vec![], |all| all.keys().collect());
+    extra.sort();
+    let hashed = kanonak_codec::canonical_form(&[node.clone()], schema, &package()).map_or("-".to_owned(), |form| hexed(&form));
+    let written = serialize(&node, schema).expect("what a codec reads, it writes");
+    Ok(encode(&format!("{} {} {hashed}", wire(&json!(extra)), wire(&Json::Object(written)))))
 }
 
 fn double(token: &str) -> f64 {
@@ -189,9 +288,13 @@ fn evaluated(reader: &mut Reader) -> Result<String, Refused> {
     Ok(encode(&traced(&trace)))
 }
 
-fn result(line: &str) -> Result<String, Refused> {
+fn result(line: &str, schema: &Json) -> Result<String, Refused> {
     let mut reader = Reader { tokens: line.split(' ') };
-    match reader.token() {
+    let what = reader.token().to_owned();
+    if let Some(outcome) = coded(&what, &mut reader, schema) {
+        return outcome;
+    }
+    match what.as_str() {
         "lexical" => {
             let carrier = Carrier::from_tag(reader.token()).unwrap();
             return Ok(encode(&canonical_scalar_lexical(carrier, &text(reader.token()))?));
@@ -220,9 +323,10 @@ fn result(line: &str) -> Result<String, Refused> {
 fn main() {
     let arguments: Vec<String> = std::env::args().collect();
     let input = std::fs::read_to_string(&arguments[1]).unwrap();
+    let schema: Json = serde_json::from_str(&std::fs::read_to_string(&arguments[3]).unwrap()).unwrap();
     let mut output = String::new();
     for line in input.lines() {
-        match catch_unwind(|| result(line)) {
+        match catch_unwind(|| result(line, &schema)) {
             Ok(Ok(value)) => output.push_str(&value),
             Ok(Err(_)) => output.push('!'),
             Err(_) => output.push_str("?panic"),

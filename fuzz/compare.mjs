@@ -1,11 +1,11 @@
-import { isNear, readInput, readOutcome } from './lines.mjs';
+import { isNear, readInput, readOutcome, sameNumbers } from './lines.mjs';
 
 /** Which ports gave each outcome to one input, the most given first. */
 function answersTo(byPort, at, kind) {
   const found = new Map();
   for (const [port, outcomes] of Object.entries(byPort)) {
-    const same = kind === 'near' ? [...found.keys()].find((outcome) => isNear(outcome, outcomes[at])) : undefined;
-    const outcome = same ?? outcomes[at];
+    const own = sameNumbers(outcomes[at], kind);
+    const outcome = (kind === 'near' && [...found.keys()].find((other) => isNear(other, own))) || own;
     found.set(outcome, [...(found.get(outcome) ?? []), port]);
   }
   return [...found].map(([outcome, ports]) => ({ outcome: readOutcome(outcome, kind), ports })).sort((a, b) => b.ports.length - a.ports.length);

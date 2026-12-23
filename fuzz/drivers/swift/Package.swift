@@ -10,6 +10,7 @@ let package = Package(
             name: "Driver",
             dependencies: [
                 .product(name: "KanonakCanonical", package: "kanonak-runtime"),
+                .product(name: "KanonakCodec", package: "kanonak-runtime"),
                 .product(name: "KanonakExpression", package: "kanonak-runtime"),
             ]
         ),
