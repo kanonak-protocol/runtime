@@ -202,6 +202,19 @@ class Program
             if (got == expected) pass++;
             else { fail++; Console.WriteLine($"  FAIL [{id}] IsReadableBy expected {expected}, got {got}"); }
         }
+        // No shared case: how large a number may be differs between the languages.
+        foreach (string version in new[] { "2147483648.0.0", "1.99999999999999999999.0", "1.0.20261223140500" })
+        {
+            total++;
+            try
+            {
+                Coordinate.Parse($"example.org/pkg@{version}/Name");
+                fail++;
+                Console.WriteLine($"  FAIL [version {version}] expected FormatException, got a value");
+            }
+            catch (FormatException) { pass++; }
+            catch (Exception ex) { fail++; Console.WriteLine($"  FAIL [version {version}] expected FormatException, got {ex.GetType().Name}"); }
+        }
         Console.WriteLine($"coordinate-vectors: {pass}/{total} pass, {fail} fail");
         return fail;
     }

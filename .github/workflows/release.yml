@@ -591,7 +591,7 @@ jobs:
           stag="v$swift_ver"
           if git ls-remote --tags origin "refs/tags/$stag" | grep -q .; then
             if retry 3 15 git fetch --quiet --depth 1 origin "refs/tags/$stag:refs/tags/$stag"; then
-              if ! git diff --quiet "$stag" HEAD -- Package.swift kanonak-*/swift 2>/dev/null; then
+              if ! git diff --quiet "$stag" HEAD -- Package.swift ':(glob)kanonak-*/swift/Sources/**' 2>/dev/null; then
                 echo "::error::PREFLIGHT DRIFT Swift sources have CHANGED since $stag but swift_package_version is still $swift_ver — bump it in release-targets.yml. Nothing has been published."; fail=1
               fi
             else
@@ -1245,14 +1245,16 @@ jobs:
             # already bitten once — the Swift expression + wire ports landed on
             # main while swift_package_version still read 0.5.0, so a publish
             # run would have skipped the tag and release-audit would have
-            # reported OK with two products unreleasable. Every Swift source
-            # path is compared, so any change without a bump is surfaced.
+            # reported OK with two products unreleasable. Everything a consumer
+            # builds is compared, so any change to it without a bump is
+            # surfaced. Tests are left out: nobody who depends on it builds them.
+            # Git matches the pattern, not the shell, so a folder that's gone counts.
             fetched=0
             for i in 1 2 3; do git fetch --quiet --depth 1 origin "refs/tags/$tag" && { fetched=1; break; }; [ "$i" -lt 3 ] && sleep 15; done
             if [ "$fetched" = "1" ]; then
-              if ! git diff --quiet FETCH_HEAD HEAD -- Package.swift kanonak-*/swift 2>/dev/null; then
+              if ! git diff --quiet FETCH_HEAD HEAD -- Package.swift ':(glob)kanonak-*/swift/Sources/**' 2>/dev/null; then
                 echo "::error::DRIFT Swift sources have CHANGED since $tag but swift_package_version is still $ver — those changes will NOT reach SwiftPM consumers (a resolved tag is cached by revision and must never be moved). A publish run with unreleased drift is a partial release (issue #18): bump it in release-targets.yml and re-run."
-                git diff --stat FETCH_HEAD HEAD -- Package.swift kanonak-*/swift || true
+                git diff --stat FETCH_HEAD HEAD -- Package.swift ':(glob)kanonak-*/swift/Sources/**' || true
                 exit 1
               fi
             else
