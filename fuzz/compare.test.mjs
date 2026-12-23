@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { generate } from './canonical.mjs';
 import { compare, gone, report } from './compare.mjs';
 import * as expressions from './expressions.mjs';
+import * as host from './host.mjs';
 import { KNOWN } from './known.mjs';
 import * as patterns from './patterns.mjs';
 
@@ -12,6 +13,7 @@ const hex = (text) => Buffer.from(text, 'utf8').toString('hex');
 const lexical = (carrier, text) => `lexical ${carrier} x${hex(text)}`;
 const accepts = (text) => `=${hex(text)}`;
 const PORTS = ['typescript', 'python', 'rust', 'go', 'java', 'csharp', 'swift'];
+const normalize = (kind, text) => `normalize x${hex(kind)} x${hex(text)}`;
 const answers = (most, odd = {}) => Object.fromEntries(PORTS.map((port) => [port, [odd[port] ?? most]]));
 const compared = (line, byPort) => compare([line], byPort, KNOWN);
 
@@ -54,6 +56,7 @@ test('a known issue explains only its own port and its own difference', () => {
     [lexical('string', '\u{10061}\u0301'), answers(accepts('\u{10061}\u0301'), { go: accepts('\u00e1') })],
     [lexical('string', 'a'), answers(accepts('a'), { swift: accepts('b') })],
     [lexical('string', 'a'), answers(accepts('a'), { csharp: '?ArgumentException' })],
+    [normalize('to-upper', '\u03b9\u0308\u0301'), answers(accepts('\u0399\u0308\u0301'), { swift: accepts('\u03aa\u0301') })],
   ];
   for (const [line, byPort] of cases) assert.equal(compared(line, byPort)[0].unexplained, true, line);
 });
@@ -88,7 +91,7 @@ test('an issue that no difference shows is gone', () => {
 });
 
 test('a seed gives the same inputs every time, and another seed gives others', () => {
-  for (const each of [generate, patterns.generate, expressions.generate]) {
+  for (const each of [generate, patterns.generate, expressions.generate, host.generate]) {
     assert.deepEqual(each(7, 20), each(7, 20));
     assert.notDeepEqual(each(7, 20), each(8, 20));
   }
@@ -123,4 +126,20 @@ test('random expressions reach every operator the shared vectors say a port eval
   const operators = written.evaluates.filter(({ expected }) => expected).map(({ type }) => type);
   assert.ok(operators.length > 40);
   assert.deepEqual(operators.filter((type) => !lines.includes(` x${hex(type)} `)), []);
+});
+
+test("a report shows a concat's parts and its list as a person reads them", () => {
+  const parts = `concat 2 x${hex('kanonak.org/transformations/VarRef')} l 1 r x${hex('example.org/a')} x${hex('kanonak.org/transformations/UriName')} x${hex('b')}`;
+  const said = report(compared(parts, answers(accepts(`l 2 r x${hex('example.org/a')} x${hex('b')}`), { java: '!' })));
+  for (const part of ['concat VarRef = [<example.org/a>], UriName = "b"', 'swift: [<example.org/a>, "b"]', 'java: refused']) assert.ok(said.includes(part), said);
+});
+
+test('random calls of a host reach each kind of normalize, both sigmas, and a concat that is refused', () => {
+  const lines = host.generate(105, 3000);
+  const texts = (kind) => lines.filter((line) => line.startsWith(normalize(kind, ''))).map((line) => Buffer.from(line.split(' ')[2].slice(1), 'hex').toString('utf8'));
+  for (const kind of ['trim-end', 'to-upper', 'to-lower', 'first-char']) assert.ok(texts(kind).length > 100, kind);
+  const lowered = texts('to-lower').filter((text) => text.includes('\u03a3')).map((text) => text.toLowerCase());
+  for (const sigma of ['\u03c2', '\u03c3']) assert.ok(lowered.filter((text) => text.includes(sigma)).length > 100, sigma);
+  const absent = ` x${hex('kanonak.org/transformations/UriName')} l 0`;
+  assert.ok(lines.some((line) => line.startsWith('concat ') && line.includes(absent)));
 });

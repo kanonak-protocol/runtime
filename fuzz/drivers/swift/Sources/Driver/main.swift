@@ -152,6 +152,13 @@ func result(_ line: Substring) throws -> String {
         return encode(try canonicalScalarLexical(carrier, text(reader.token())))
     }
     if what == "evaluate" || what == "near" { return try evaluated(&reader) }
+    if what == "concat" {
+        return encode(written(.list(try concat(reader.many { ConcatPart(type: $0.string(), value: $0.bound()) }))))
+    }
+    if what == "normalize" {
+        let kind = try NormalizeKind(named: reader.string())
+        return encode(normalize(reader.string(), kind))
+    }
     let package = Package(subjects: reader.many { reader in
         let uri = text(reader.token())
         return Subject(uri: uri, statements: reader.statements())

@@ -149,6 +149,11 @@ def result(line):
         return encode(canonical.canonical_scalar_lexical(canonical.Carrier(reader.token()), text(reader.token())))
     if what in ("evaluate", "near"):
         return evaluated(reader)
+    if what == "concat":
+        return encode(written(expression.concat(reader.many(lambda: expression.ConcatPart(text(reader.token()), reader.term())))))
+    if what == "normalize":
+        kind = text(reader.token())
+        return encode(expression.normalize(text(reader.token()), kind))
     package = canonical.Package(reader.many(lambda: canonical.Subject(text(reader.token()), reader.statements())))
     return f"{encode(canonical.canonical_form(package))} {canonical.canonical_hash(package)}"
 

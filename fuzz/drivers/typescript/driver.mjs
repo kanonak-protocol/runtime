@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { canonicalForm, canonicalHash } from '../../../kanonak-canonical/typescript/dist/CanonicalForm.js';
 import { canonicalScalarLexical } from '../../../kanonak-canonical/typescript/dist/Datatypes.js';
-import { align, compileMatches, evaluate, explain, ExpressionError } from '../../../kanonak-expression/typescript/dist/index.js';
+import { align, compileMatches, concat, evaluate, explain, ExpressionError, normalize } from '../../../kanonak-expression/typescript/dist/index.js';
 
 const text = (token) => Buffer.from(token.slice(1), 'hex').toString('utf8');
 const encode = (value) => '=' + Buffer.from(value, 'utf8').toString('hex');
@@ -110,6 +110,11 @@ function result(line) {
     return encode(reader.many(() => (test(text(reader.token())) ? '1' : '0')).join(''));
   }
   if (what === 'evaluate' || what === 'near') return evaluated(reader);
+  if (what === 'concat') return encode(written(concat(reader.many(() => ({ type: text(reader.token()), value: reader.term() })))));
+  if (what === 'normalize') {
+    const kind = text(reader.token());
+    return encode(normalize(text(reader.token()), kind));
+  }
   const input = { subjects: reader.many(() => ({ uri: text(reader.token()), statements: reader.statements() })) };
   return `${encode(canonicalForm(input))} ${canonicalHash(input)}`;
 }

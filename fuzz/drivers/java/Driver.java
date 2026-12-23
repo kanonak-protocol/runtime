@@ -17,7 +17,9 @@ import org.kanonak.canonical.CanonicalForm.Value;
 import org.kanonak.canonical.Carrier;
 import org.kanonak.canonical.Datatypes;
 import org.kanonak.expression.Expression;
+import org.kanonak.expression.Expression.ConcatPart;
 import org.kanonak.expression.Expression.ExpressionError;
+import org.kanonak.expression.Expression.NormalizeKind;
 import org.kanonak.expression.Expression.Ref;
 import org.kanonak.expression.Expression.TraceNode;
 
@@ -161,6 +163,11 @@ public final class Driver {
             return encode(Datatypes.canonicalScalarLexical(carrier, text()));
         }
         if (what.equals("evaluate") || what.equals("near")) return evaluated();
+        if (what.equals("concat")) return encode(written(Expression.concat(many(() -> new ConcatPart(text(), term())))));
+        if (what.equals("normalize")) {
+            NormalizeKind kind = NormalizeKind.of(text());
+            return encode(Expression.normalize(text(), kind));
+        }
         Package pkg = new Package(many(() -> new Subject(text(), statements())));
         return encode(CanonicalForm.serialize(pkg)) + " " + CanonicalForm.hash(pkg);
     }

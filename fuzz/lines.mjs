@@ -9,7 +9,7 @@ export function readInput(line) {
   return {
     kind: what === 'lexical' ? tokens[0] : what,
     text: tokens.filter(isText).map(decoded).join('\n'),
-    shown: isTree(what) ? `${what} ${shownExpression(new Terms(tokens))}` : [what, ...tokens.map((token) => (isText(token) ? visible(decoded(token)) : token))].join(' '),
+    shown: isTree(what) ? `${what} ${shownExpression(new Terms(tokens))}` : what === 'concat' ? `concat ${shownParts(new Terms(tokens))}` : [what, ...tokens.map((token) => (isText(token) ? visible(decoded(token)) : token))].join(' '),
   };
 }
 
@@ -21,7 +21,7 @@ export function readOutcome(outcome, kind) {
   const [value, hash] = outcome.split(' ');
   const text = decoded(value);
   const wrongHash = hash !== undefined && hash !== `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
-  const shown = isTree(kind) ? shownTrace(new Terms(text.split(' '))) : visible(text);
+  const shown = isTree(kind) ? shownTrace(new Terms(text.split(' '))) : kind === 'concat' ? new Terms(text.split(' ')).term() : visible(text);
   return { text, wrongHash, shown: hash ? `${shown} ${hash}` : shown };
 }
 
@@ -70,6 +70,8 @@ function shownExpression(terms) {
   const closures = terms.many(() => `${terms.text()} = {${terms.many(() => `${localName(terms.text())}: ${terms.many(() => localName(terms.text())).join('+')}`).join(', ')}}`);
   return [terms.term(), ...bindings, ...closures].join('\n    where ');
 }
+
+const shownParts = (terms) => terms.many(() => `${localName(terms.text())} = ${terms.term()}`).join(', ');
 
 function shownTrace(terms) {
   const type = localName(terms.text());
