@@ -329,6 +329,17 @@ private func compiledMatchesDisagreement(_ v: [String: Any], _ input: String, _ 
 }
 
 final class ExpressionSurfaceTests: XCTestCase {
+    /// One compiled pattern gives each thread its own answers, though it keeps where its steps lead between tests.
+    func testCompiledMatchesIsShared() throws {
+        let test = try compileMatches("^[ab]*a[ab]{10}$")
+        DispatchQueue.concurrentPerform(iterations: 16) { n in
+            for i in stride(from: n, to: 1 << 13, by: 16) {
+                let text = String((0..<13).map { i >> $0 & 1 == 0 ? Character("a") : Character("b") })
+                XCTAssertEqual(test(text), text.dropFirst(2).first == "a", text)
+            }
+        }
+    }
+
     /// The public surface beside `evaluate`: `evaluates(_:)`, `matches(_:_:)`,
     /// `compileMatches(_:)`, `concat(_:)` and `normalize(_:_:)`. Then a
     /// cross-check of `evaluates` against the evaluate vectors themselves: every

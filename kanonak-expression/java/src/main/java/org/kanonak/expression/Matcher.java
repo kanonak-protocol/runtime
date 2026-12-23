@@ -9,7 +9,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
@@ -478,8 +478,8 @@ final class Matcher {
     /** The lowest character of each kind: the pattern tells no two characters of one kind apart. */
     private final int[] lowest;
     private final int[] ascii = new int[128];
-    /** Null while a test uses it, so another at the same time starts its own. */
-    private final AtomicReference<States> kept = new AtomicReference<>();
+    /** One for each test that has run at the same time as others. */
+    private final Deque<States> kept = new ConcurrentLinkedDeque<>();
 
     private Matcher(List<Step> steps, TreeSet<Integer> edges) {
         this.steps = steps;
@@ -493,7 +493,7 @@ final class Matcher {
     }
 
     private boolean matches(String input) {
-        States states = kept.getAndSet(null);
+        States states = kept.poll();
         if (states == null) states = new States();
         try {
             State state = stateOf(states, new Place(List.of(0), Neighbour.EDGE));
@@ -505,7 +505,7 @@ final class Matcher {
             }
             return after(states, state, lowest.length) == MATCHED;
         } finally {
-            kept.set(states);
+            kept.push(states);
         }
     }
 

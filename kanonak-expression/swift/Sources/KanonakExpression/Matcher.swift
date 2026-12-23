@@ -460,8 +460,8 @@ private final class Automaton {
     private let lowest: [UInt32]
     private var ascii: [Int] = []
     private let lock = NSLock()
-    /// Nil while a test uses it, so another at the same time starts its own.
-    private var kept: States?
+    /// One for each test that has run at the same time as others.
+    private var kept: [States] = []
 
     init(_ steps: [Step], _ edges: Set<UInt32>) {
         self.steps = steps
@@ -471,12 +471,11 @@ private final class Automaton {
 
     func matches(_ input: String) -> Bool {
         lock.lock()
-        var states = kept ?? States()
-        kept = nil
+        var states = kept.popLast() ?? States()
         lock.unlock()
         let found = run(&states, input)
         lock.lock()
-        kept = states
+        kept.append(states)
         lock.unlock()
         return found
     }

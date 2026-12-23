@@ -36,8 +36,23 @@ class Program
         var exercised = NodeTypes(Path.Combine(vectorsDir, "expression-vectors.json"));
         exercised.AddRange(NodeTypes(Path.Combine(vectorsDir, "expression-vectors-2.json")));
         fail += RunSurfaceFile(Path.Combine(vectorsDir, "expression-surface-vectors.json"), exercised);
+        fail += RunShared();
         if (fail == 0) Console.WriteLine("ALL VECTORS PASS");
         return fail == 0 ? 0 : 1;
+    }
+
+    /// <summary>One compiled pattern gives each thread its own answers, though it keeps where its steps lead between tests.</summary>
+    static int RunShared()
+    {
+        Func<string, bool> test = Expr.CompileMatches("^[ab]*a[ab]{10}$");
+        int wrong = 0;
+        System.Threading.Tasks.Parallel.For(1 << 16, 1 << 17, i =>
+        {
+            string text = Convert.ToString(i, 2).Substring(1).Replace('0', 'a').Replace('1', 'b');
+            if (test(text) != (text[5] == 'a')) System.Threading.Interlocked.Increment(ref wrong);
+        });
+        if (wrong > 0) Console.WriteLine($"  FAIL a compiled pattern shared between threads: {wrong} wrong");
+        return wrong;
     }
 
     static string FindVectorsDir()

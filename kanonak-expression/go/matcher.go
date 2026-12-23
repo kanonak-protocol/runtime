@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"sync/atomic"
 )
 
 // The pattern language of Matches, compiled here rather than by package regexp, so that every port reads a pattern the
@@ -635,8 +634,8 @@ type matcher struct {
 	// lowest is the lowest character of each kind: the pattern tells no two characters of one kind apart.
 	lowest []rune
 	ascii  [128]int
-	// kept is nil while a test uses it, so another at the same time starts its own.
-	kept atomic.Pointer[matchStates]
+	// kept holds a *matchStates for each test that has run at the same time as others.
+	kept sync.Pool
 }
 
 func newMatcher(steps []step, edges []rune) *matcher {
@@ -653,11 +652,11 @@ func (m *matcher) kindOf(c rune) int {
 }
 
 func (m *matcher) matches(input string) bool {
-	states := m.kept.Swap(nil)
-	if states == nil {
+	states, found := m.kept.Get().(*matchStates)
+	if !found {
 		states = &matchStates{byKey: map[string]*matchState{}}
 	}
-	defer m.kept.Store(states)
+	defer m.kept.Put(states)
 	state := m.stateOf(states, []int{0}, edgeThere)
 	move := func(kind int) {
 		if next := state.next[kind]; next != nil {

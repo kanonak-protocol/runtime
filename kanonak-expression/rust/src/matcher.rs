@@ -580,23 +580,23 @@ pub(crate) struct Automaton {
     /// The lowest character of each kind: the pattern tells no two characters of one kind apart.
     lowest: Vec<u32>,
     ascii: Vec<usize>,
-    /// Empty while a test uses it, so another at the same time starts its own.
-    kept: Mutex<Option<States>>,
+    /// One for each test that has run at the same time as others.
+    kept: Mutex<Vec<States>>,
 }
 
 impl Automaton {
     fn new(steps: Vec<Step>, edges: BTreeSet<u32>) -> Automaton {
         let lowest: Vec<u32> = edges.into_iter().collect();
         let ascii = (0..128).map(|c| kind_of(&lowest, c)).collect();
-        Automaton { steps, lowest, ascii, kept: Mutex::new(None) }
+        Automaton { steps, lowest, ascii, kept: Mutex::default() }
     }
 
     fn is_match(&self, input: &str) -> bool {
-        let taken = self.kept.lock().ok().and_then(|mut kept| kept.take());
+        let taken = self.kept.lock().ok().and_then(|mut kept| kept.pop());
         let mut states = taken.unwrap_or_default();
         let matched = self.run(&mut states, input);
         if let Ok(mut kept) = self.kept.lock() {
-            *kept = Some(states);
+            kept.push(states);
         }
         matched
     }

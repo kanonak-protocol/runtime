@@ -34,8 +34,20 @@ public final class Conformance {
         List<String> exercised = new ArrayList<>(nodeTypes(Paths.get(vdir, "expression-vectors.json")));
         exercised.addAll(nodeTypes(Paths.get(vdir, "expression-vectors-2.json")));
         fails += runSurface(Paths.get(vdir, "expression-surface-vectors.json"), exercised);
+        fails += runShared();
         if (fails == 0) System.out.println("ALL VECTORS PASS");
         System.exit(fails == 0 ? 0 : 1);
+    }
+
+    /** One compiled pattern gives each thread its own answers, though it keeps where its steps lead between tests. */
+    static int runShared() {
+        var test = Expression.compileMatches("^[ab]*a[ab]{10}$");
+        long wrong = java.util.stream.IntStream.range(1 << 16, 1 << 17).parallel().filter(i -> {
+            String text = Integer.toBinaryString(i).substring(1).replace('0', 'a').replace('1', 'b');
+            return test.test(text) != (text.charAt(5) == 'a');
+        }).count();
+        if (wrong > 0) System.out.println("  FAIL a compiled pattern shared between threads: " + wrong + " wrong");
+        return (int) wrong;
     }
 
     /** JSON -> Value, the vector-file encoding. Booleans normalize to 1/0. */

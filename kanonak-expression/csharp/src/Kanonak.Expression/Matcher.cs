@@ -1,7 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading;
 
 namespace Kanonak.Expression
 {
@@ -569,8 +569,8 @@ namespace Kanonak.Expression
         readonly int[] lowest;
         readonly int[] ascii;
 
-        /// <summary>Null while a test uses it, so another at the same time starts its own.</summary>
-        States kept;
+        /// <summary>One for each test that has run at the same time as others.</summary>
+        readonly ConcurrentBag<States> kept = new ConcurrentBag<States>();
 
         Matcher(Step[] steps, SortedSet<int> edges)
         {
@@ -587,7 +587,7 @@ namespace Kanonak.Expression
 
         bool IsMatch(string input)
         {
-            States states = Interlocked.Exchange(ref kept, null) ?? new States();
+            if (!kept.TryTake(out States states)) states = new States();
             try
             {
                 State state = StateOf(states, new List<int> { 0 }, Neighbour.Edge);
@@ -603,7 +603,7 @@ namespace Kanonak.Expression
             }
             finally
             {
-                Volatile.Write(ref kept, states);
+                kept.Add(states);
             }
         }
 

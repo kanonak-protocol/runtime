@@ -555,3 +555,20 @@ fn run_align_file(name: &str) -> (usize, usize) {
     println!("{name}: {pass}/{} pass", vectors.len());
     (pass, vectors.len())
 }
+
+/// One compiled pattern gives each thread its own answers, though it keeps where its steps lead between tests.
+#[test]
+fn a_compiled_pattern_is_shared() {
+    let pattern = MatchesPattern::new("^[ab]*a[ab]{10}$").expect("in the subset");
+    std::thread::scope(|scope| {
+        for n in 0..16 {
+            let pattern = &pattern;
+            scope.spawn(move || {
+                for i in (n..1 << 16).step_by(16) {
+                    let text = format!("{i:016b}").replace('0', "a").replace('1', "b");
+                    assert_eq!(pattern.is_match(&text), text.as_bytes()[5] == b'a', "{text}");
+                }
+            });
+        }
+    });
+}
