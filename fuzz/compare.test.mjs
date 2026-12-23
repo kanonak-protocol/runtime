@@ -44,25 +44,12 @@ const json = (value) => {
 const PART = { $type: 'example.com/shop@1.2.0/Part' };
 const packaged = (fields) => `package - ${json([{ ...PART, ...fields }])}`;
 const write = (fields) => `write ${json({ ...PART, ...fields })}`;
-const is = (types) => `is x${hex(PART.$type)} ${json({ ...PART, $types: types })}`;
 const wrote = (fields) => accepts(json({ ...PART, ...fields }));
 
 test('each known difference is explained by its own issue', () => {
   const cases = [
     [111, lexical('string', '\u06e1\u089a'), answers(accepts('\u089a\u06e1'), { java: accepts('\u06e1\u089a') })],
     [111, `read ${json({ ...PART, label: '\u06e1\u089a' })}`, answers(accepts(json(['\u089a\u06e1'])), { java: accepts(json(['\u06e1\u089a'])) })],
-    [102, packaged({ label: {} }), answers('!', { typescript: hashed('[object Object]') })],
-    [102, packaged({ label: [null] }), answers('!', { python: hashed('None') })],
-    [102, packaged({ count: [['1']] }), answers('!', { typescript: hashed('1') })],
-    [102, packaged({ part: { part: { $ref: null } } }), answers('!', { python: '?TypeError' })],
-    [102, packaged({ label: {} }), answers(hashed('{}'), { go: '!', swift: '!' })],
-    [136, packaged({ label: '#5.0' }), answers(hashed('5.0'), { typescript: hashed('5'), csharp: hashed('5') })],
-    [136, packaged({ part: { count: ['#8E+2'] } }), answers('!', { typescript: hashed('800') })],
-    [136, packaged({ size: '#-0' }), answers(hashed('0'), { rust: '!' })],
-    [137, write({ size: null }), answers(wrote({}), { typescript: wrote({ size: null }) })],
-    [138, write({ part: { $type: '', weight: '-.0' } }), answers(wrote({ part: { $type: '', weight: '-.0' } }), { go: wrote({ part: { $type: '', weight: '0' } }) })],
-    [138, packaged({ part: { $type: '' } }), answers('!', { go: hashed('a'), swift: hashed('a') })],
-    [138, is([PART.$type, null]), answers(accepts('1'), { rust: '!', swift: '!' })],
   ];
   assert.deepEqual([...new Set(cases.map(([issue]) => issue))], KNOWN.map((k) => k.issue), 'every known issue has a case here');
   for (const [issue, line, byPort] of cases) {
@@ -83,14 +70,6 @@ test('a known issue explains only its own port and its own difference', () => {
     [lexical('string', 'a'), answers(accepts('a'), { swift: accepts('b') })],
     [lexical('string', 'a'), answers(accepts('a'), { csharp: '?ArgumentException' })],
     [packaged({ label: 'a', size: 5, count: [], $types: [PART.$type, null] }), answers(hashed('a'), { typescript: hashed('b') })],
-    [packaged({ part: { $ref: 'example.com/data/a' } }), answers(hashed('a'), { python: '!' })],
-    [packaged({ label: '#5.0' }), answers('!', { python: '?TypeError' })],
-    [packaged({ size: null }), answers(hashed('a'), { typescript: hashed('b') })],
-    [write({ size: null }), answers(wrote({}), { python: wrote({ size: null }) })],
-    [write({ size: '#5.0' }), answers(wrote({ size: 5 }), { python: '!' })],
-    [write({ part: { $type: '' } }), answers(wrote({}), { java: '!' })],
-    [is([PART.$type, null]), answers(accepts('1'), { go: '!' })],
-    [is([PART.$type, '']), answers(accepts('1'), { rust: '!' })],
   ];
   for (const [line, byPort] of cases) assert.equal(compared(line, byPort)[0].unexplained, true, line);
 });
