@@ -9,6 +9,11 @@ the exact content-identity contract of the six native ports: byte-identical
 canonical form, the same `sha256:` content hash as the `kanonak hash` CLI, and
 identical (de)serialization.
 
+**Recompute hashes made before 3.3.4 of nodes holding an `xsd:float` or an `xsd:double`.** This component wrote some of
+them with a different last digit from every other port, as [`kanonak-canonical`'s Rust
+README](../../kanonak-canonical/rust/README.md) says
+([runtime#106](https://github.com/kanonak-protocol/runtime/issues/106)).
+
 ## Interface
 
 The surface is JSON text in / JSON text out ([`wit/codec.wit`](./wit/codec.wit)):

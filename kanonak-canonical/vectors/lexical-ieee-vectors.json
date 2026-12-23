@@ -237,6 +237,36 @@
       "expected": "9007199254740992"
     },
     {
+      "id": "double-tie-to-even-1424953923781206_25",
+      "carrier": "double",
+      "input": "1424953923781206.25",
+      "expected": "1424953923781206.2"
+    },
+    {
+      "id": "double-tie-to-even-862085991945099_25",
+      "carrier": "double",
+      "input": "862085991945099.25",
+      "expected": "862085991945099.2"
+    },
+    {
+      "id": "double-tie-to-even-862085991945099_75",
+      "carrier": "double",
+      "input": "862085991945099.75",
+      "expected": "862085991945099.8"
+    },
+    {
+      "id": "double-tie-to-even-minus_862085991945099_25",
+      "carrier": "double",
+      "input": "-862085991945099.25",
+      "expected": "-862085991945099.2"
+    },
+    {
+      "id": "double-nearest-does-not-read-back-5_684341886080802e_14",
+      "carrier": "double",
+      "input": "5.684341886080802e-14",
+      "expected": "5.684341886080802e-14"
+    },
+    {
       "id": "double-lexical-shapes-point_5",
       "carrier": "double",
       "input": ".5",
@@ -289,6 +319,30 @@
       "carrier": "float",
       "input": "3.14159",
       "expected": "3.141590118408203"
+    },
+    {
+      "id": "float-tie-to-even-16_11",
+      "carrier": "float",
+      "input": "16.11",
+      "expected": "16.110000610351562"
+    },
+    {
+      "id": "float-tie-to-even-64_7366",
+      "carrier": "float",
+      "input": "64.7366",
+      "expected": "64.73660278320312"
+    },
+    {
+      "id": "float-tie-to-even-999_9395",
+      "carrier": "float",
+      "input": "999.9395",
+      "expected": "999.9395141601562"
+    },
+    {
+      "id": "float-tie-to-even-minus_16_11",
+      "carrier": "float",
+      "input": "-16.11",
+      "expected": "-16.110000610351562"
     },
     {
       "id": "float-rounds-to-32-bits-16777217",
