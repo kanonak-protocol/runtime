@@ -8,9 +8,21 @@ via [`kanonak.org/canonical`](../../kanonak-canonical/go) — producing the same
 content-form as the TypeScript/Python references and the `kanonak hash` CLI. It
 also (de)serializes the normalized-JSON wire form.
 
-## Recompute hashes made before 3.3.5
+## Recompute hashes made before 3.3.6
 
-Before 3.3.5, this module required `kanonak-canonical` 1.0.0, and Go builds with exactly that unless your own `go.mod`
+Before 3.3.6, this module composed some rare text wrongly, so a package holding it got a wrong content hash. Three
+kinds of text are affected ([runtime#115](https://github.com/kanonak-protocol/runtime/issues/115)):
+
+- **Some characters above U+FFFF with an accent after them:** U+20069 and an acute accent became `í`.
+- **A letter, another above U+FFFF, then two accents:** the first accent could join the first letter, past the one between.
+- **A Korean syllable, then marks that join each other,** such as two of U+113C2: they stayed apart. They join when your
+  program is built with Go 1.27 or later, whose Unicode tables know them.
+
+If you stored a hash this module made of a package holding such text, compute it again.
+
+### Before 3.3.5
+
+This module required `kanonak-canonical` 1.0.0, and Go builds with exactly that unless your own `go.mod`
 requires a newer one. That version writes some values differently from every other language, so a package holding one
 got a different content hash. `0.1` as an `xsd:float` was written `0.1`, and is now `0.10000000149011612`.
 
