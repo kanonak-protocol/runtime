@@ -41,7 +41,8 @@ vertical-tab escape to `\x0B` (its native form is a class) and non-dotAll
 lookarounds (`re.ASCII` would disable the pinned Unicode case folding). C#
 owes the most: a surrogate-pair-aware `.` (its Regex counts UTF-16 code
 units) and lookaround word boundaries. Swift/ICU mirrors Java plus the
-lookaround boundaries. Every translation is gated by the astral /
+lookaround boundaries. Python translates `$` to `\Z`, and Java, C# and Swift to
+`\z`, but for the `m` flag. Every translation is gated by the astral /
 carriage-return-dot / vertical-tab / case-fold / shorthand vectors.
 
 ## The three layers
@@ -175,7 +176,8 @@ type-agnostic; `Median` is the middle number once sorted, or on an even count
 the `Average` of the two middle numbers, `(a + b) / 2`, and every element must
 be a number, not only the middle ones; `Join` stringifies numbers per the ECMAScript rule RFC 8785
 pins (the same serialization the canonical layer implements in every port)
-and refs to their local name; `ForEach` flattens one level (an empty body
+and refs to their local name; `Sum` and `Average` add each number in turn, with
+no correction for rounding; `ForEach` flattens one level (an empty body
 list contributes nothing — absence doing the skip).
 
 The remaining iterating family (`WindowedMap`, `PairwiseMap`, `Scan`,
@@ -224,6 +226,10 @@ it is visible, because the shadowing itself is silent.
 
 `Matches(matchSource, pattern)` follows XPath `fn:matches` semantics:
 **unanchored** (substring) — authors write `^…$` for a whole-string match.
+Without the `m` flag, `$` is the end of the whole text alone, never the place
+before a final line break. Until 1.9.2 it was also that in Python, Java, C# and
+Swift, so `^[a-z]+$` accepted `admin` and a line feed there
+([runtime#118](https://github.com/kanonak-protocol/runtime/issues/118)).
 
 The pattern language is the **RE2-compatible XSD-regex subset** — the
 intersection of RE2 and the host engines, chosen so every port compiles the

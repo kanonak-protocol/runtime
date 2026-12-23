@@ -205,7 +205,7 @@ private func flooredMod(_ a: Double, _ b: Double) throws -> Double {
 
 /// Round half away from zero: Round(-2.5) = -3, Round(2.5) = 3.
 private func roundHalfAway(_ a: Double) -> Double {
-    a < 0 ? -((-a + 0.5).rounded(.down)) : (a + 0.5).rounded(.down)
+    a.rounded(.toNearestOrAwayFromZero)
 }
 
 private func truthy(_ n: Double) -> Bool { n != 0 }
@@ -350,13 +350,52 @@ private func literalValue(_ node: ExprNode, _ typ: String) throws -> EvalValue? 
     }
 }
 
-/// ECMAScript-style number-to-string (the RFC 8785 rule): integral without a
-/// decimal point; else Swift's shortest round-trip description.
-private func formatNumber(_ n: Double) -> String {
-    if n == n.rounded(.down) && abs(n) < 1e21 {
-        return String(Int64(n))
+/// ECMAScript's Number::toString of a finite, non-zero double: the number notation RFC 8785 pins.
+private func ecmaScriptDoubleToken(_ d: Double) -> String {
+    // Swift's description is the shortest round-trip decimal; re-notate it
+    // per ECMAScript rules (plain while -6 < n <= 21, else exponential).
+    var s = "\(d)"
+    var sign = ""
+    if s.hasPrefix("-") { sign = "-"; s.removeFirst() }
+    var mantissa = s, exp = 0
+    if let e = s.firstIndex(where: { $0 == "e" || $0 == "E" }) {
+        mantissa = String(s[..<e])
+        exp = Int(s[s.index(after: e)...]) ?? 0
     }
-    return "\(n)"
+    var intPart = mantissa, fracPart = ""
+    if let dot = mantissa.firstIndex(of: ".") {
+        intPart = String(mantissa[..<dot])
+        fracPart = String(mantissa[mantissa.index(after: dot)...])
+    }
+    let combined = intPart + fracPart
+    let lead = combined.prefix(while: { $0 == "0" }).count
+    var digits = String(combined.dropFirst(lead))
+    // n: the decimal exponent with value = 0.digits × 10^n.
+    let n = intPart.count - lead + exp
+    while digits.hasSuffix("0") { digits.removeLast() }
+    let k = digits.count
+    let body: String
+    if k <= n && n <= 21 {
+        body = digits + String(repeating: "0", count: n - k)
+    } else if 0 < n && n <= 21 {
+        let cut = digits.index(digits.startIndex, offsetBy: n)
+        body = "\(digits[..<cut]).\(digits[cut...])"
+    } else if -6 < n && n <= 0 {
+        body = "0." + String(repeating: "0", count: -n) + digits
+    } else {
+        let head = k == 1 ? digits : "\(digits.first!).\(digits.dropFirst())"
+        let e = n - 1
+        body = "\(head)e\(e >= 0 ? "+" : "-")\(abs(e))"
+    }
+    return sign + body
+}
+
+/// ECMAScript's number-to-string.
+private func formatNumber(_ n: Double) -> String {
+    if n == 0 { return "0" }
+    if n.isNaN { return "NaN" }
+    if n.isInfinite { return n > 0 ? "Infinity" : "-Infinity" }
+    return ecmaScriptDoubleToken(n)
 }
 
 private func joinElement(_ v: EvalValue) throws -> String {
@@ -562,7 +601,7 @@ private func parseMatchesPattern(_ pattern: String) throws -> (flags: String, bo
 /// `\v` → `\x0B` (ICU's \v is a class), non-dotAll `.` → `[^\n]` (ICU excludes
 /// more line terminators than the pin), and `\b`/`\B` → the explicit
 /// ASCII-boundary lookarounds (ICU's \b is Unicode).
-private func expandShorthandClasses(_ body: String, dotAll: Bool) -> String {
+private func expandShorthandClasses(_ body: String, dotAll: Bool, multiline: Bool) -> String {
     let chars = Array(body)
     var out = ""
     out.reserveCapacity(body.count + 32)
@@ -604,8 +643,23 @@ private func expandShorthandClasses(_ body: String, dotAll: Bool) -> String {
             i += 1
             continue
         }
-        if !inClass && c == "[" { inClass = true }
-        else if inClass && c == "]" { inClass = false }
+        if !inClass && c == "$" && !multiline {
+            out += "\\z" // ICU's own $ also matches before a final line break (runtime#118)
+            i += 1
+            continue
+        }
+        if !inClass && c == "[" {
+            inClass = true
+            out.append(c)
+            i += 1
+            // A ] first in a class is one of its characters to this engine, never its end.
+            for first: Character in ["^", "]"] where i < chars.count && chars[i] == first {
+                out.append(first)
+                i += 1
+            }
+            continue
+        }
+        if inClass && c == "]" { inClass = false }
         out.append(c)
         i += 1
     }
@@ -631,7 +685,7 @@ public func compileMatches(_ pattern: String) throws -> (String) -> Bool {
     if flags.contains("i") { options.insert(.caseInsensitive) }
     if flags.contains("m") { options.insert(.anchorsMatchLines) }
     if dotAll { options.insert(.dotMatchesLineSeparators) }
-    let expanded = expandShorthandClasses(body, dotAll: dotAll)
+    let expanded = expandShorthandClasses(body, dotAll: dotAll, multiline: flags.contains("m"))
     let re: NSRegularExpression
     do {
         re = try NSRegularExpression(pattern: expanded, options: options)
@@ -1300,12 +1354,11 @@ private func go<C>(
     if typ == listItemAtType {
         let items = try sourceList(node, typ, ctx, resolve, options, &frames)
         let idx = try go(try operand(node, typ, "itemIndex"), ctx, resolve, options, &frames)
-        guard case let .num(n) = idx, n == n.rounded(.down), n >= 0 else {
+        guard case let .num(n) = idx, n.isFinite, n == n.rounded(.down), n >= 0 else {
             throw ExpressionError("ListItemAt itemIndex must be a non-negative integer")
         }
-        let i = Int(n)
-        // Past the end is ABSENCE (the empty list); guard with IsSet.
-        return i < items.count ? items[i] : .list([])
+        // Past the end is ABSENCE (the empty list); guard with IsSet. Compared as a double, since the index may not fit an Int.
+        return n < Double(items.count) ? items[Int(n)] : .list([])
     }
 
     if typ == matchesType {
@@ -1507,11 +1560,10 @@ private func trace<C>(
         let idx = try trace(try operand(node, typ, "itemIndex"), ctx, resolve, options, &frames)
         let items: [EvalValue]
         if case let .list(l) = src.value { items = l } else { items = [src.value] }
-        guard case let .num(n) = idx.value, n == n.rounded(.down), n >= 0 else {
+        guard case let .num(n) = idx.value, n.isFinite, n == n.rounded(.down), n >= 0 else {
             throw ExpressionError("ListItemAt itemIndex must be a non-negative integer")
         }
-        let i = Int(n)
-        let value: EvalValue = i < items.count ? items[i] : .list([])
+        let value: EvalValue = n < Double(items.count) ? items[Int(n)] : .list([])
         return TraceNode(typ, value, [src, idx])
     }
 

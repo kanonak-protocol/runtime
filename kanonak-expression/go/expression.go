@@ -194,10 +194,7 @@ func flooredMod(a, b float64) float64 {
 }
 
 func roundHalfAway(a float64) float64 {
-	if a < 0 {
-		return -math.Floor(-a + 0.5)
-	}
-	return math.Floor(a + 0.5)
+	return math.Round(a)
 }
 
 func truthy(n float64) bool { return n != 0 }
@@ -394,13 +391,63 @@ func literalValue(node Node) (Value, bool) {
 	return nil, false
 }
 
-// formatNumber — ECMAScript-style number-to-string for the always-finite
-// domain: integral values render without a decimal point (the RFC 8785 rule).
-func formatNumber(n float64) string {
-	if n == math.Trunc(n) && math.Abs(n) < 1e21 {
-		return strconv.FormatInt(int64(n), 10)
+// ecmaScriptDoubleToken is ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number
+// notation. FormatFloat gives the shortest round-tripping digits; only the notation is re-derived, plain while
+// -6 < n <= 21.
+func ecmaScriptDoubleToken(d float64) string {
+	sign := ""
+	if d < 0 {
+		sign = "-"
+		d = -d
 	}
-	return strconv.FormatFloat(n, 'g', -1, 64)
+	mantissa, exponentText, _ := strings.Cut(strconv.FormatFloat(d, 'e', -1, 64), "e")
+	exponent, err := strconv.Atoi(exponentText)
+	if err != nil {
+		panic(fmt.Sprintf("strconv.FormatFloat wrote exponent %q, not an integer", exponentText))
+	}
+	intPart, fracPart, _ := strings.Cut(mantissa, ".")
+	combined := intPart + fracPart
+	trimmed := strings.TrimLeft(combined, "0")
+	lead := len(combined) - len(trimmed)
+	digits := strings.TrimRight(trimmed, "0")
+	n := len(intPart) - lead + exponent
+	k := len(digits)
+	var body string
+	switch {
+	case k <= n && n <= 21:
+		body = digits + strings.Repeat("0", n-k)
+	case 0 < n && n <= 21:
+		body = digits[:n] + "." + digits[n:]
+	case -6 < n && n <= 0:
+		body = "0." + strings.Repeat("0", -n) + digits
+	default:
+		e := n - 1
+		head := digits
+		if k > 1 {
+			head = digits[:1] + "." + digits[1:]
+		}
+		exponentSign := "+"
+		if e < 0 {
+			exponentSign = "-"
+			e = -e
+		}
+		body = head + "e" + exponentSign + strconv.Itoa(e)
+	}
+	return sign + body
+}
+
+func formatNumber(n float64) string {
+	switch {
+	case n == 0:
+		return "0"
+	case math.IsNaN(n):
+		return "NaN"
+	case math.IsInf(n, 1):
+		return "Infinity"
+	case math.IsInf(n, -1):
+		return "-Infinity"
+	}
+	return ecmaScriptDoubleToken(n)
 }
 
 func joinElement(v Value) string {
@@ -1714,13 +1761,12 @@ func evalNode(node Node, ctx interface{}, resolve Resolve, opts *Options, frames
 		items := sourceList(node, ctx, resolve, opts, frames)
 		idx := evalNode(operand(node, "itemIndex"), ctx, resolve, opts, frames)
 		n, ok := idx.(float64)
-		if !ok || n != math.Trunc(n) || n < 0 {
+		if !ok || n != math.Trunc(n) || n < 0 || math.IsInf(n, 0) {
 			raise("ListItemAt itemIndex must be a non-negative integer")
 		}
-		i := int(n)
-		// Past the end is ABSENCE (the empty list); guard with IsSet.
-		if i < len(items) {
-			return items[i]
+		// Past the end is ABSENCE (the empty list); guard with IsSet. Compared as a float, since the index may not fit an int.
+		if n < float64(len(items)) {
+			return items[int(n)]
 		}
 		return []Value{}
 	}
@@ -1967,11 +2013,11 @@ func explainPanic(node Node, ctx interface{}, resolve Resolve, opts *Options, fr
 			items = []Value{src.Value}
 		}
 		n, isNum := idx.Value.(float64)
-		if !isNum || n != math.Trunc(n) || n < 0 {
+		if !isNum || n != math.Trunc(n) || n < 0 || math.IsInf(n, 0) {
 			raise("ListItemAt itemIndex must be a non-negative integer")
 		}
 		var value Value = []Value{}
-		if int(n) < len(items) {
+		if n < float64(len(items)) {
 			value = items[int(n)]
 		}
 		return &TraceNode{Type: typ, Value: value, Children: []*TraceNode{src, idx}}

@@ -278,7 +278,11 @@ def _floored_mod(a: float, b: float) -> float:
 
 
 def _round_half_away(a: float) -> float:
-    return -math.floor(-a + 0.5) if a < 0 else math.floor(a + 0.5)
+    # Never by adding a half: that sum is itself rounded, to the next whole number for some values (runtime#121).
+    if not math.isfinite(a):
+        return a
+    below = math.floor(abs(a))
+    return math.copysign(below + 1 if abs(a) - below >= 0.5 else below, a)
 
 
 def _require_domain(ok: bool, msg: str) -> None:
@@ -372,12 +376,41 @@ def _literal_value(node: ExprNode, typ: str) -> Optional[Value]:
     return None
 
 
+def _ecmascript_double_token(d: float) -> str:
+    """ECMAScript's Number::toString of a finite, non-zero double: the number notation RFC 8785 pins.
+
+    repr gives the shortest round-tripping digits; only the notation is re-derived, plain while -6 < n <= 21.
+    """
+    sign = "-" if d < 0 else ""
+    mantissa, _, exponent = repr(abs(d)).partition("e")
+    int_part, _, frac_part = mantissa.partition(".")
+    combined = int_part + frac_part
+    lead = len(combined) - len(combined.lstrip("0"))
+    digits = combined[lead:].rstrip("0")
+    n = len(int_part) - lead + (int(exponent) if exponent else 0)
+    k = len(digits)
+    if k <= n <= 21:
+        body = digits + "0" * (n - k)
+    elif 0 < n <= 21:
+        body = f"{digits[:n]}.{digits[n:]}"
+    elif -6 < n <= 0:
+        body = "0." + "0" * -n + digits
+    else:
+        e = n - 1
+        head = digits if k == 1 else f"{digits[0]}.{digits[1:]}"
+        body = f"{head}e{'+' if e >= 0 else '-'}{abs(e)}"
+    return sign + body
+
+
 def _format_number(n: float) -> str:
-    """ECMAScript-style number-to-string for the always-finite domain:
-    integral values render without a decimal point (the RFC 8785 rule)."""
-    if n == int(n) and abs(n) < 1e21:
-        return str(int(n))
-    return repr(n)
+    """ECMAScript's number-to-string."""
+    if n == 0:
+        return "0"
+    if math.isnan(n):
+        return "NaN"
+    if math.isinf(n):
+        return "Infinity" if n > 0 else "-Infinity"
+    return _ecmascript_double_token(n)
 
 
 def _join_element(v: Value) -> str:
@@ -398,12 +431,20 @@ def _is_set(v: Value) -> bool:
     return True
 
 
+def _sum(numbers: List[float]) -> float:
+    """Each number added in turn, as every other port does. Python's own sum corrects for rounding since 3.12."""
+    total = 0.0
+    for n in numbers:
+        total += n
+    return total
+
+
 def _list_fold(typ: str, items: List[Value], node: ExprNode) -> Value:
     name = typ.rsplit("/", 1)[-1]
     if typ == f"{TX}/Count":
         return float(len(items))
     if typ == f"{TX}/Sum":
-        return float(sum(_require_num(el, "Sum") for el in items))
+        return _sum([_require_num(el, "Sum") for el in items])
     if typ in (f"{TX}/Min", f"{TX}/Max"):
         if not items:
             raise ExpressionError(f"{name} on an empty list is undefined; guard with IsSet")
@@ -412,7 +453,7 @@ def _list_fold(typ: str, items: List[Value], node: ExprNode) -> Value:
     if typ == f"{TX}/Average":
         if not items:
             raise ExpressionError("Average on an empty list is undefined; guard with IsSet")
-        return float(sum(_require_num(el, "Average") for el in items)) / len(items)
+        return _sum([_require_num(el, "Average") for el in items]) / len(items)
     if typ == f"{TX}/Median":
         if not items:
             raise ExpressionError("Median on an empty list is undefined; guard with IsSet")
@@ -566,7 +607,11 @@ _EXPANSION_IN = {
 }
 
 
-def _expand_shorthand_classes(body: str) -> str:
+# A "]" first in a class is one of its characters to this engine, never its end.
+_CLASS_OPENING = _re.compile(r"\[\^?\]?")
+
+
+def _expand_shorthand_classes(body: str, multiline: bool) -> str:
     """The pinned ASCII expansions — the dialect DEFINES the shorthands by
     these, applied textually before compiling; ``\\b``/``\\B`` become the
     explicit ASCII-boundary lookarounds above."""
@@ -583,9 +628,17 @@ def _expand_shorthand_classes(body: str) -> str:
             out.append(expansion if expansion is not None else c + e)
             i += 2
             continue
+        if not in_class and c == "$" and not multiline:
+            out.append(r"\Z")  # Python's own $ also matches before a final line feed (runtime#118)
+            i += 1
+            continue
         if not in_class and c == "[":
             in_class = True
-        elif in_class and c == "]":
+            opening = _CLASS_OPENING.match(body, i).group()
+            out.append(opening)
+            i += len(opening)
+            continue
+        if in_class and c == "]":
             in_class = False
         out.append(c)
         i += 1
@@ -617,7 +670,7 @@ def compile_matches(pattern: str) -> Callable[[str], bool]:
     if "s" in flags_str:
         flags |= _re.DOTALL
     try:
-        compiled = _re.compile(_expand_shorthand_classes(body), flags)
+        compiled = _re.compile(_expand_shorthand_classes(body, "m" in flags_str), flags)
     except _re.error as exc:
         raise ExpressionError(f"Matches pattern does not compile: {pattern}") from exc
     return lambda input: compiled.search(input) is not None
@@ -1212,7 +1265,7 @@ def _go(
     if typ == _LIST_ITEM_AT:
         items = _source_list(node, typ, ctx, resolve, options, frames)
         idx = _go(_operand(node, typ, "itemIndex"), ctx, resolve, options, frames)
-        if not _is_number(idx) or float(idx) != int(idx) or idx < 0:
+        if not _is_number(idx) or not math.isfinite(idx) or float(idx) != int(idx) or idx < 0:
             raise ExpressionError("ListItemAt itemIndex must be a non-negative integer")
         i = int(idx)
         # Past the end is ABSENCE (the empty list); guard with IsSet.
@@ -1416,7 +1469,7 @@ def _trace(
         idx = _trace(_operand(node, typ, "itemIndex"), ctx, resolve, options, frames)
         items = src.value if isinstance(src.value, list) else [src.value]
         iv = idx.value
-        if not _is_number(iv) or float(iv) != int(iv) or iv < 0:
+        if not _is_number(iv) or not math.isfinite(iv) or float(iv) != int(iv) or iv < 0:
             raise ExpressionError("ListItemAt itemIndex must be a non-negative integer")
         i = int(iv)
         value = items[i] if i < len(items) else []

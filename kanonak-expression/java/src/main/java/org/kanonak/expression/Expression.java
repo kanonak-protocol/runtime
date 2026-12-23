@@ -1,5 +1,8 @@
 package org.kanonak.expression;
 
+import java.math.BigDecimal;
+import java.math.MathContext;
+import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -189,7 +192,9 @@ public final class Expression {
     }
 
     private static double roundHalfAway(double a) {
-        return a < 0 ? -Math.floor(-a + 0.5) : Math.floor(a + 0.5);
+        // Never by adding a half: that sum is itself rounded, to the next whole number for some values (runtime#121).
+        double below = Math.floor(Math.abs(a));
+        return Math.copySign(Math.abs(a) - below >= 0.5 ? below + 1 : below, a);
     }
 
     /** Polymorphic tx.Equals: scalars by value, refs by URI identity, lists never equal,
@@ -243,12 +248,59 @@ public final class Expression {
         }
     }
 
-    /** ECMAScript-style number-to-string (the RFC 8785 rule): integral without a point. */
-    private static String formatNumber(double n) {
-        if (n == Math.floor(n) && Math.abs(n) < 1e21 && !Double.isInfinite(n)) {
-            return Long.toString((long) n);
+    /**
+     * ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number notation, plain while
+     * -6 &lt; n &lt;= 21. The digits are searched for here, since Double.toString is not the shortest
+     * round-tripping decimal before JDK 19.
+     */
+    private static String ecmaScriptDoubleToken(double d) {
+        String sign = d < 0 ? "-" : "";
+        BigDecimal shortest = shortestRoundTrip(Math.abs(d));
+        String digits = shortest.unscaledValue().toString();
+        int k = digits.length();
+        int n = k - shortest.scale();
+        String body;
+        if (k <= n && n <= 21) {
+            body = digits + "0".repeat(n - k);
+        } else if (0 < n && n <= 21) {
+            body = digits.substring(0, n) + "." + digits.substring(n);
+        } else if (-6 < n && n <= 0) {
+            body = "0." + "0".repeat(-n) + digits;
+        } else {
+            int e = n - 1;
+            String head = k == 1 ? digits : digits.charAt(0) + "." + digits.substring(1);
+            body = head + "e" + (e >= 0 ? "+" : "-") + Math.abs(e);
         }
-        return Double.toString(n);
+        return sign + body;
+    }
+
+    /**
+     * The fewest significant digits that read back as {@code d}, and of those the closest to its exact value,
+     * the even one on a tie: ECMAScript's choice. The rounded value's neighbours are tried too, since a power of
+     * two has a narrower gap below it than above.
+     */
+    private static BigDecimal shortestRoundTrip(double d) {
+        BigDecimal exact = new BigDecimal(d);
+        for (int precision = 1; precision <= 17; precision++) {
+            BigDecimal rounded = exact.round(new MathContext(precision, RoundingMode.HALF_EVEN));
+            BigDecimal ulp = rounded.ulp();
+            BigDecimal best = null;
+            for (BigDecimal candidate : new BigDecimal[] { rounded.subtract(ulp), rounded, rounded.add(ulp) }) {
+                if (candidate.signum() <= 0 || Double.parseDouble(candidate.toString()) != d) continue;
+                if (best == null) { best = candidate; continue; }
+                int closer = candidate.subtract(exact).abs().compareTo(best.subtract(exact).abs());
+                if (closer < 0 || (closer == 0 && !candidate.unscaledValue().testBit(0))) best = candidate;
+            }
+            if (best != null) return best.stripTrailingZeros();
+        }
+        throw new IllegalStateException("no decimal of at most 17 significant digits reads back as " + d);
+    }
+
+    /** ECMAScript's number-to-string. */
+    private static String formatNumber(double n) {
+        if (n == 0) return "0";
+        if (Double.isNaN(n) || Double.isInfinite(n)) return Double.toString(n);
+        return ecmaScriptDoubleToken(n);
     }
 
     private static String joinElement(Object v) {
@@ -418,7 +470,7 @@ public final class Expression {
      * {@code \v} → {@code \x0B} (Java's \v is a class), non-dotAll {@code .} →
      * {@code [^\n]} (Java's . excludes more line terminators than the pin), and
      * {@code \b}/{@code \B} → the ASCII-boundary lookarounds above. */
-    private static String expandShorthandClasses(String body, boolean dotAll) {
+    private static String expandShorthandClasses(String body, boolean dotAll, boolean multiline) {
         StringBuilder out = new StringBuilder(body.length() + 16);
         boolean inClass = false;
         int n = body.length();
@@ -458,8 +510,19 @@ public final class Expression {
                 out.append("[^\\n]");
                 continue;
             }
-            if (!inClass && c == '[') inClass = true;
-            else if (inClass && c == ']') inClass = false;
+            if (!inClass && c == '$' && !multiline) {
+                out.append("\\z"); // this engine's own $ also matches before a final line break (runtime#118)
+                continue;
+            }
+            if (!inClass && c == '[') {
+                inClass = true;
+                out.append(c);
+                if (i + 1 < n && body.charAt(i + 1) == '^') out.append(body.charAt(++i));
+                // A ] first in a class is one of its characters to this engine, never its end.
+                if (i + 1 < n && body.charAt(i + 1) == ']') out.append(body.charAt(++i));
+                continue;
+            }
+            if (inClass && c == ']') inClass = false;
             out.append(c);
         }
         return out.toString();
@@ -491,7 +554,7 @@ public final class Expression {
         if (dotAll) f |= Pattern.DOTALL;
         Pattern compiled;
         try {
-            compiled = Pattern.compile(expandShorthandClasses(body, dotAll), f);
+            compiled = Pattern.compile(expandShorthandClasses(body, dotAll, (f & Pattern.MULTILINE) != 0), f);
         } catch (PatternSyntaxException e) {
             throw err("Matches pattern does not compile: " + pattern);
         }
@@ -1329,7 +1392,7 @@ public final class Expression {
         if (typ.equals(LIST_ITEM_AT)) {
             List<Object> items = sourceList(node, typ, ctx, resolve, options, frames);
             Object idx = go(operand(node, typ, "itemIndex"), ctx, resolve, options, frames);
-            if (!(idx instanceof Double) || (Double) idx != Math.floor((Double) idx) || (Double) idx < 0) {
+            if (!(idx instanceof Double) || ((Double) idx).isInfinite() || (Double) idx != Math.floor((Double) idx) || (Double) idx < 0) {
                 throw err("ListItemAt itemIndex must be a non-negative integer");
             }
             int i = (int) (double) (Double) idx;
@@ -1527,7 +1590,7 @@ public final class Expression {
             List<Object> items = src.value instanceof List ? (List<Object>) src.value
                 : java.util.Collections.singletonList(src.value);
             Object iv = idx.value;
-            if (!(iv instanceof Double) || (Double) iv != Math.floor((Double) iv) || (Double) iv < 0) {
+            if (!(iv instanceof Double) || ((Double) iv).isInfinite() || (Double) iv != Math.floor((Double) iv) || (Double) iv < 0) {
                 throw err("ListItemAt itemIndex must be a non-negative integer");
             }
             int i = (int) (double) (Double) iv;

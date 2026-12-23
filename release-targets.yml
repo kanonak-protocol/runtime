@@ -31,7 +31,7 @@ meta:
   go_module_versions:
     canonical: "1.3.1"
     codec: "3.3.4"
-    expression: "1.9.1"
+    expression: "1.9.2"
     wire: "1.0.0"
   # Swift package version — the ROOT `v<ver>` tag (SwiftPM resolves ONLY root
   # semver tags; ONE version covers all four products — KanonakCanonical,
@@ -108,7 +108,13 @@ meta:
   # 3.12.2: canonical 1.3.1 and codec 3.3.4, whose Rust and Wasm ports take the
   # even digit of two equally near shortest decimals, as RFC 8785 requires
   # (kanonak-protocol/runtime#106). KanonakCanonical and KanonakCodec did already.
-  swift_package_version: "3.12.2"
+  # KanonakCanonical composes text as Unicode's NFC does on Linux too
+  # (kanonak-protocol/runtime#109).
+  # 3.12.3: expression 1.9.2, whose KanonakExpression ends a pattern's $ at the
+  # end of the text alone, writes Join's numbers as ECMAScript does, and takes
+  # any index and any whole number
+  # (kanonak-protocol/runtime#118, #119, #120 and #121).
+  swift_package_version: "3.12.3"
   # GitHub Actions OIDC (no stored token) is preferred where supported. A workflow
   # using OIDC needs:  permissions: { id-token: write, contents: read, attestations: write }
   # All PUBLISH jobs run in the `production` GitHub environment (required by NuGet trusted

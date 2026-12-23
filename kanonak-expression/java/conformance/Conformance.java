@@ -62,7 +62,7 @@ public final class Conformance {
             return true;
         }
         if (a instanceof List<?> || b instanceof List<?>) return false;
-        if (a instanceof Double && b instanceof Double) return a.equals(b);
+        if (a instanceof Double x && b instanceof Double y) return x.doubleValue() == y.doubleValue();
         if (a instanceof String && b instanceof String) return a.equals(b);
         if (a instanceof Ref && b instanceof Ref) return a.equals(b);
         return false;

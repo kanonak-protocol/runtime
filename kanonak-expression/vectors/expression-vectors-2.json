@@ -3091,6 +3091,234 @@
       "description": "A null is no xsd:boolean value",
       "expr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": null },
       "expectError": true
+    },
+    {
+      "id": "matches-end-is-the-end-of-the-text",
+      "description": "runtime#118: without m, $ is the end of the whole text, never the place before a final line break",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "admin"}, "pattern": "^[a-z]+$"},
+      "expected": 1
+    },
+    {
+      "id": "matches-end-refuses-a-final-line-feed",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "admin\n"}, "pattern": "^[a-z]+$"},
+      "expected": 0
+    },
+    {
+      "id": "matches-end-refuses-a-final-carriage-return",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "admin\r"}, "pattern": "^[a-z]+$"},
+      "expected": 0
+    },
+    {
+      "id": "matches-end-refuses-a-final-carriage-return-and-line-feed",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "admin\r\n"}, "pattern": "^[a-z]+$"},
+      "expected": 0
+    },
+    {
+      "id": "matches-end-in-each-branch-first",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a\n"}, "pattern": "a$|b$"},
+      "expected": 0
+    },
+    {
+      "id": "matches-end-in-each-branch-second",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "b\n"}, "pattern": "a$|b$"},
+      "expected": 0
+    },
+    {
+      "id": "matches-end-in-a-branch",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "xb"}, "pattern": "a$|b$"},
+      "expected": 1
+    },
+    {
+      "id": "matches-end-with-dot-all",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a\n"}, "pattern": "(?s)a$"},
+      "expected": 0
+    },
+    {
+      "id": "matches-end-with-dot-all-reaches-the-end",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a\n"}, "pattern": "(?s)a.$"},
+      "expected": 1
+    },
+    {
+      "id": "matches-end-with-multi-line-ends-a-line",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a\nb"}, "pattern": "(?m)a$"},
+      "expected": 1
+    },
+    {
+      "id": "matches-escaped-dollar-is-a-dollar",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "5$\n"}, "pattern": "5\\$"},
+      "expected": 1
+    },
+    {
+      "id": "matches-escaped-dollar-then-end",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "5$\n"}, "pattern": "5\\$$"},
+      "expected": 0
+    },
+    {
+      "id": "matches-dollar-in-a-class-is-a-dollar",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "5$\n"}, "pattern": "5[$]"},
+      "expected": 1
+    },
+    {
+      "id": "matches-dollar-in-a-class-is-no-end",
+      "expr": {"type": "kanonak.org/transformations/Matches", "matchSource": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "5"}, "pattern": "5[$]"},
+      "expected": 0
+    },
+    {
+      "id": "join-number-ecmascript-large",
+      "description": "runtime#119: a number of 2^63 or more is written as ECMAScript writes it, never through an integer",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e19"}},
+      "expected": "10000000000000000000"
+    },
+    {
+      "id": "join-number-ecmascript-shortest-digits-then-zeros",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "123456789012345680000"}},
+      "expected": "123456789012345680000"
+    },
+    {
+      "id": "join-number-ecmascript-negative-large",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-123456789012345680000"}},
+      "expected": "-123456789012345680000"
+    },
+    {
+      "id": "join-number-ecmascript-two-to-the-63",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "9223372036854775808"}},
+      "expected": "9223372036854776000"
+    },
+    {
+      "id": "join-number-ecmascript-exponent-from-1e21",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e21"}},
+      "expected": "1e+21"
+    },
+    {
+      "id": "join-number-ecmascript-exponent-large-with-digits",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1.5e300"}},
+      "expected": "1.5e+300"
+    },
+    {
+      "id": "join-number-ecmascript-plain-below-one",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0.0001"}},
+      "expected": "0.0001"
+    },
+    {
+      "id": "join-number-ecmascript-plain-to-1e-6",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0.0000015"}},
+      "expected": "0.0000015"
+    },
+    {
+      "id": "join-number-ecmascript-exponent-below-1e-6",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1.5e-7"}},
+      "expected": "1.5e-7"
+    },
+    {
+      "id": "join-number-ecmascript-smallest",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "5e-324"}},
+      "expected": "5e-324"
+    },
+    {
+      "id": "join-number-ecmascript-fraction-of-eight-digits",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "12345678.5"}},
+      "expected": "12345678.5"
+    },
+    {
+      "id": "join-number-ecmascript-fraction-of-sixteen-digits",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1234567890123456.5"}},
+      "expected": "1234567890123456.5"
+    },
+    {
+      "id": "join-number-ecmascript-negative-zero",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-0"}},
+      "expected": "0"
+    },
+    {
+      "id": "join-number-ecmascript-infinity",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e308"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-10"}}},
+      "expected": "-Infinity"
+    },
+    {
+      "id": "list-item-at-far-past-the-end-three-billion",
+      "description": "runtime#120: an index past the end is absence however large",
+      "expr": {"type": "kanonak.org/transformations/ListItemAt", "source": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a"}, "itemIndex": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "3000000000"}},
+      "expected": []
+    },
+    {
+      "id": "list-item-at-far-past-the-end-ten-to-the-19",
+      "expr": {"type": "kanonak.org/transformations/ListItemAt", "source": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a"}, "itemIndex": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e19"}},
+      "expected": []
+    },
+    {
+      "id": "list-item-at-far-past-the-end-largest-double",
+      "expr": {"type": "kanonak.org/transformations/ListItemAt", "source": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a"}, "itemIndex": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1.7976931348623157e308"}},
+      "expected": []
+    },
+    {
+      "id": "list-item-at-infinite-index",
+      "expr": {"type": "kanonak.org/transformations/ListItemAt", "source": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "a"}, "itemIndex": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e308"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "10"}}},
+      "expectError": true
+    },
+    {
+      "id": "round-odd-above-two-to-the-52",
+      "description": "runtime#121: a whole number has no half to round",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "4503599627370497"}},
+      "expected": 4503599627370497
+    },
+    {
+      "id": "round-negative-odd-above-two-to-the-52",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-4503599627370497"}},
+      "expected": -4503599627370497
+    },
+    {
+      "id": "round-odd-below-two-to-the-53",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "9007199254740991"}},
+      "expected": 9007199254740991
+    },
+    {
+      "id": "round-negative-odd-below-two-to-the-53",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-9007199254740991"}},
+      "expected": -9007199254740991
+    },
+    {
+      "id": "round-just-under-a-half",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0.49999999999999994"}},
+      "expected": 0
+    },
+    {
+      "id": "round-negative-just-under-a-half",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-0.49999999999999994"}},
+      "expected": 0
+    },
+    {
+      "id": "round-a-half",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0.5"}},
+      "expected": 1
+    },
+    {
+      "id": "round-negative-a-half",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-0.5"}},
+      "expected": -1
+    },
+    {
+      "id": "round-largest-half",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "4503599627370495.5"}},
+      "expected": 4503599627370496
+    },
+    {
+      "id": "round-negative-largest-half",
+      "expr": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-4503599627370495.5"}},
+      "expected": -4503599627370496
+    },
+    {
+      "id": "sum-adds-in-turn",
+      "description": "Each number is added in turn, with no correction for rounding. Joined, so the result is compared digit by digit as text",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/Sum", "source": {"type": "kanonak.org/transformations/VarRef", "varName": "tenths"}}},
+      "env": { "tenths": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1] },
+      "expected": "0.9999999999999999"
+    },
+    {
+      "id": "average-adds-in-turn",
+      "description": "Each number is added in turn, with no correction for rounding. Joined, so the result is compared digit by digit as text",
+      "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/Average", "source": {"type": "kanonak.org/transformations/VarRef", "varName": "tenths"}}},
+      "env": { "tenths": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1] },
+      "expected": "0.09999999999999999"
     }
   ]
 }

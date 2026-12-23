@@ -233,12 +233,7 @@ fn floored_mod(a: f64, b: f64) -> Result<f64, ExpressionError> {
 
 /// Round half away from zero: Round(-2.5) = -3, Round(2.5) = 3.
 fn round_half_away(a: f64) -> f64 {
-    // sign(x) * floor(abs(x) + 0.5), avoiding any half-to-even native rounding.
-    if a < 0.0 {
-        -((-a + 0.5).floor())
-    } else {
-        (a + 0.5).floor()
-    }
+    a.round()
 }
 
 fn sign(x: f64) -> f64 {
@@ -429,15 +424,66 @@ fn join_element(v: &EvalValue) -> Result<String, ExpressionError> {
     }
 }
 
-/// ECMAScript-style number formatting for the always-finite domain: integral
-/// values print without a decimal point; everything else via Rust's shortest
-/// round-trip formatting (Ryū), which matches ECMAScript for the values the
-/// parity vectors exercise.
-fn format_number(n: f64) -> String {
-    if n.fract() == 0.0 && n.abs() < 1e21 {
-        format!("{}", n as i64)
+/// The shortest decimal that reads back as `d`, in scientific notation, and the even one of two equally near, as RFC
+/// 8785 requires. `{:e}` finds the length and rounds such a tie up, which a float widened to a double often is; a
+/// stated precision rounds it to even. Beside a power of two the nearest decimal of that length may not read back.
+fn shortest_scientific(d: f64) -> String {
+    let shortest = format!("{:e}", d);
+    let fraction = shortest
+        .split_once('e')
+        .and_then(|(mantissa, _)| mantissa.split_once('.'))
+        .map_or(0, |(_, fraction)| fraction.len());
+    let nearest = format!("{:.*e}", fraction, d);
+    if nearest.parse() == Ok(d) {
+        nearest
     } else {
-        format!("{n}")
+        shortest
+    }
+}
+
+/// ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number notation, re-derived from the
+/// shortest digits, plain while -6 < n <= 21.
+fn ecmascript_double_token(d: f64) -> String {
+    let sign = if d < 0.0 { "-" } else { "" };
+    let scientific = shortest_scientific(d.abs());
+    let (mantissa, exponent) = scientific
+        .split_once('e')
+        .expect("Rust's {:e} always writes an exponent");
+    let exponent: i32 = exponent.parse().expect("Rust's {:e} exponent is an integer");
+    let (int_part, frac_part) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let combined = format!("{}{}", int_part, frac_part);
+    let lead = combined.len() - combined.trim_start_matches('0').len();
+    let digits = combined[lead..].trim_end_matches('0');
+    let n = int_part.len() as i32 - lead as i32 + exponent;
+    let k = digits.len() as i32;
+    let body = if k <= n && n <= 21 {
+        format!("{}{}", digits, "0".repeat((n - k) as usize))
+    } else if 0 < n && n <= 21 {
+        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{}", "0".repeat((-n) as usize), digits)
+    } else {
+        let e = n - 1;
+        let head = if k == 1 {
+            digits.to_string()
+        } else {
+            format!("{}.{}", &digits[..1], &digits[1..])
+        };
+        format!("{}e{}{}", head, if e >= 0 { "+" } else { "-" }, e.abs())
+    };
+    format!("{}{}", sign, body)
+}
+
+/// ECMAScript's number-to-string.
+fn format_number(n: f64) -> String {
+    if n == 0.0 {
+        "0".to_string()
+    } else if n.is_nan() {
+        "NaN".to_string()
+    } else if n.is_infinite() {
+        if n > 0.0 { "Infinity" } else { "-Infinity" }.to_string()
+    } else {
+        ecmascript_double_token(n)
     }
 }
 
