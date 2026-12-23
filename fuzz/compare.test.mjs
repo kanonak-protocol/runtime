@@ -101,7 +101,7 @@ test('one explained port never hides another that is not', () => {
 
 test('an issue that no difference shows is gone', () => {
   const shown = compared(lexical('string', unordered), answers(accepts(ordered), { java: accepts(unordered) }));
-  assert.deepEqual(gone(shown, KNOWN), KNOWN.map((k) => k.issue).filter((issue) => issue !== 111));
+  assert.deepEqual(gone(shown, KNOWN), []);
   assert.deepEqual(gone([], KNOWN), KNOWN.map((k) => k.issue));
 });
 
