@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { generate } from './canonical.mjs';
 import { compare, gone, report } from './compare.mjs';
@@ -58,6 +59,27 @@ test('a known issue explains only its own port and its own difference', () => {
     [lexical('string', 'a'), answers(accepts('a'), { csharp: '?ArgumentException' })],
   ];
   for (const [line, byPort] of cases) assert.equal(compared(line, byPort)[0].unexplained, true, line);
+});
+
+const form = (text) => `form 1 x${hex(text)} 0`;
+const hashed = (text, of = text) => `${accepts(text)} sha256:${createHash('sha256').update(of, 'utf8').digest('hex')}`;
+const float = (value) => `{"type":"typed","carrier":"float","value":"${value}"}`;
+
+test('no issue explains a wrong hash', () => {
+  const [value, tied] = [float('16.110000610351562'), float('16.110000610351563')];
+  const cases = {
+    'the right text from the port of #106': [form('a'), answers(hashed(value), { rust: hashed(value, 'b') })],
+    'the right text where a mark would let #111 explain it': [form('a\u0301'), answers(hashed('a\u0301'), { go: hashed('a\u0301', 'b') })],
+    'the text #106 is about': [form('a'), answers(hashed(value), { rust: hashed(tied, 'b') })],
+    'the same from every port': [form('a'), answers(hashed('a', 'b'))],
+  };
+  for (const [name, [line, byPort]] of Object.entries(cases)) assert.equal(compared(line, byPort)[0]?.unexplained, true, name);
+});
+
+test('a package whose text and own hash both differ is explained by the issue about its text', () => {
+  const byPort = answers(hashed(float('16.110000610351562')), { rust: hashed(float('16.110000610351563')) });
+  const [difference] = compared(form('a'), byPort);
+  assert.deepEqual([difference.issues, difference.unexplained], [[106], false]);
 });
 
 test('one explained port never hides another that is not', () => {

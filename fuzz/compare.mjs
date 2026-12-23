@@ -8,18 +8,21 @@ function answersTo(byPort, at) {
 }
 
 /**
- * Every input that two ports answer differently or any port crashes on, with the issues that explain it, and
- * `unexplained` where some port's answer has none.
+ * Every input that two ports answer differently, or any port crashes on or hashes wrongly, with the issues that
+ * explain it, and `unexplained` where some port's answer has none. An issue is about a text, so none explains a hash
+ * that isn't its own text's.
  */
 export function compare(lines, byPort, known) {
   return lines.flatMap((line, at) => {
     const answers = answersTo(byPort, at);
-    if (answers.length === 1 && !answers[0].outcome.crash) return [];
+    if (answers.length === 1 && !answers[0].outcome.crash && !answers[0].outcome.wrongHash) return [];
     const input = readInput(line);
     const [{ outcome: most }, ...others] = answers;
-    const odd = most.crash ? answers : others;
+    const odd = most.crash || most.wrongHash ? answers : others;
     const explained = odd.flatMap(({ outcome: answer, ports }) =>
-      ports.map((port) => known.filter((k) => k.explains({ port, input, answer, most })).map((k) => k.issue)),
+      ports.map((port) =>
+        answer.wrongHash ? [] : known.filter((k) => k.explains({ port, input, answer, most })).map((k) => k.issue),
+      ),
     );
     return [{ input, answers, issues: [...new Set(explained.flat())], unexplained: explained.some((issues) => issues.length === 0) }];
   });
