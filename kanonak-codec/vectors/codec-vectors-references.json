@@ -288,6 +288,27 @@
         }
       ],
       "expectError": true
+    },
+    {
+      "id": "fragment-with-a-mark-rejected",
+      "description": "A fragment is one whatever follows its #, a combining mark included.",
+      "pkg": {
+        "publisher": "probe.example.com",
+        "packageName": "data",
+        "version": "1.0.0",
+        "label": "References Probe Data"
+      },
+      "nodes": [
+        {
+          "$type": "probe.example.com/schema@1.0.0/Doc",
+          "$id": "probe.example.com/data@1.0.0/d1",
+          "title": "One",
+          "cites": {
+            "$ref": "probe.example.com/data@1.0.0/d2#\u0301intro"
+          }
+        }
+      ],
+      "expectError": true
     }
   ]
 }

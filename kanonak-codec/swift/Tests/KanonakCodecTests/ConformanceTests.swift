@@ -110,6 +110,12 @@ final class CodecVectorTests: XCTestCase {
     /// The reference-values file (runtime#6): a {"$ref"} must address a named
     /// resource; a URI fragment is rejected on all three surfaces, at any
     /// depth. Same format and contract as the $types file.
+    func testTypesAreComparedCharacterByCharacter() throws {
+        let types = ["example.com/cafes@1.0.0/Cafe\u{301}", "example.com/cafes@1.0.0/Caf\u{e9}"]
+        XCTAssertEqual(try validatedTypes(["$type": types[0], "$types": types], where: "test")?.count, 2)
+        XCTAssertThrowsError(try validatedTypes(["$type": types[0], "$types": ["example.com/a@1.0.0/B", types[1]]], where: "test"))
+    }
+
     func testReferencesVectors() throws {
         try runTypesFile("codec-vectors-references.json")
     }
@@ -760,6 +766,12 @@ final class JSONFormBindingTests: XCTestCase {
                 XCTFail("[\(id)] refused: \(error)")
             }
         }
+    }
+
+    // Swift's `==` calls these two names equal, so a dictionary holds one of them.
+    func testTwoNamesADictionaryCannotTellApartAreRefused() throws {
+        XCTAssertThrowsError(try parseJSON("{\"caf\u{e9}\": 1, \"cafe\u{301}\": 2}"))
+        XCTAssertEqual((try parseJSON("{\"caf\u{e9}\": 1, \"caf\u{e9}\": 2}") as? [String: Any])?.count, 1)
     }
 
     func testANumberIsReadExactly() throws {

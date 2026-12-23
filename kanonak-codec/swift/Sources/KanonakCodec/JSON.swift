@@ -87,6 +87,9 @@ private struct JSONParser {
                 throw JSONError("json: expected ':' at offset \(i)")
             }
             i += 1
+            if let held = out.index(forKey: key), !spelledAlike(out[held].key, key) {
+                throw JSONError("json: an object names \"\(key)\" twice, its accents written two ways, and a Swift dictionary holds one of them")
+            }
             out[key] = try parseValue()
             skipWhitespace()
             guard i < bytes.count else { throw JSONError("json: unterminated object") }
