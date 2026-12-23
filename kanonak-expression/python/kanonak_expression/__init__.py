@@ -607,6 +607,10 @@ _EXPANSION_IN = {
 }
 
 
+# A "]" first in a class is one of its characters to this engine, never its end.
+_CLASS_OPENING = _re.compile(r"\[\^?\]?")
+
+
 def _expand_shorthand_classes(body: str, multiline: bool) -> str:
     """The pinned ASCII expansions — the dialect DEFINES the shorthands by
     these, applied textually before compiling; ``\\b``/``\\B`` become the
@@ -630,7 +634,11 @@ def _expand_shorthand_classes(body: str, multiline: bool) -> str:
             continue
         if not in_class and c == "[":
             in_class = True
-        elif in_class and c == "]":
+            opening = _CLASS_OPENING.match(body, i).group()
+            out.append(opening)
+            i += len(opening)
+            continue
+        if in_class and c == "]":
             in_class = False
         out.append(c)
         i += 1

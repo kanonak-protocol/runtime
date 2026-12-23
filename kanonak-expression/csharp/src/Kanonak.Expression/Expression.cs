@@ -275,8 +275,6 @@ namespace Kanonak.Expression
             }
         }
 
-        /// <summary>ECMAScript-style number-to-string (the RFC 8785 rule): integral
-        /// without a decimal point; else shortest round-trip.</summary>
         /// <summary>
         /// ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number notation, plain while
         /// -6 &lt; n &lt;= 21. "R" gives the shortest round-tripping digits on .NET Core 3.0 and later; only the
@@ -767,8 +765,16 @@ namespace Kanonak.Expression
                     sb.Append(@"\z"); // this engine's own $ also matches before a final line feed (runtime#118)
                     continue;
                 }
-                if (!inClass && c == '[') inClass = true;
-                else if (inClass && c == ']') inClass = false;
+                if (!inClass && c == '[')
+                {
+                    inClass = true;
+                    sb.Append(c);
+                    if (i + 1 < n && body[i + 1] == '^') sb.Append(body[++i]);
+                    // A ] first in a class is one of its characters to this engine, never its end.
+                    if (i + 1 < n && body[i + 1] == ']') sb.Append(body[++i]);
+                    continue;
+                }
+                if (inClass && c == ']') inClass = false;
                 sb.Append(c);
             }
             return sb.ToString();

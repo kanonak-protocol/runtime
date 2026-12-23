@@ -248,7 +248,6 @@ public final class Expression {
         }
     }
 
-    /** ECMAScript-style number-to-string (the RFC 8785 rule): integral without a point. */
     /**
      * ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number notation, plain while
      * -6 &lt; n &lt;= 21. The digits are searched for here, since Double.toString is not the shortest
@@ -515,8 +514,15 @@ public final class Expression {
                 out.append("\\z"); // this engine's own $ also matches before a final line break (runtime#118)
                 continue;
             }
-            if (!inClass && c == '[') inClass = true;
-            else if (inClass && c == ']') inClass = false;
+            if (!inClass && c == '[') {
+                inClass = true;
+                out.append(c);
+                if (i + 1 < n && body.charAt(i + 1) == '^') out.append(body.charAt(++i));
+                // A ] first in a class is one of its characters to this engine, never its end.
+                if (i + 1 < n && body.charAt(i + 1) == ']') out.append(body.charAt(++i));
+                continue;
+            }
+            if (inClass && c == ']') inClass = false;
             out.append(c);
         }
         return out.toString();

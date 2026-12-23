@@ -350,8 +350,6 @@ private func literalValue(_ node: ExprNode, _ typ: String) throws -> EvalValue? 
     }
 }
 
-/// ECMAScript-style number-to-string (the RFC 8785 rule): integral without a
-/// decimal point; else Swift's shortest round-trip description.
 /// ECMAScript's Number::toString of a finite, non-zero double: the number notation RFC 8785 pins.
 private func ecmaScriptDoubleToken(_ d: Double) -> String {
     // Swift's description is the shortest round-trip decimal; re-notate it
@@ -650,8 +648,18 @@ private func expandShorthandClasses(_ body: String, dotAll: Bool, multiline: Boo
             i += 1
             continue
         }
-        if !inClass && c == "[" { inClass = true }
-        else if inClass && c == "]" { inClass = false }
+        if !inClass && c == "[" {
+            inClass = true
+            out.append(c)
+            i += 1
+            // A ] first in a class is one of its characters to this engine, never its end.
+            for first: Character in ["^", "]"] where i < chars.count && chars[i] == first {
+                out.append(first)
+                i += 1
+            }
+            continue
+        }
+        if inClass && c == "]" { inClass = false }
         out.append(c)
         i += 1
     }

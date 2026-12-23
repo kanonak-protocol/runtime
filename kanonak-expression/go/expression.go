@@ -391,8 +391,6 @@ func literalValue(node Node) (Value, bool) {
 	return nil, false
 }
 
-// formatNumber — ECMAScript-style number-to-string for the always-finite
-// domain: integral values render without a decimal point (the RFC 8785 rule).
 // ecmaScriptDoubleToken is ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number
 // notation. FormatFloat gives the shortest round-tripping digits; only the notation is re-derived, plain while
 // -6 < n <= 21.
