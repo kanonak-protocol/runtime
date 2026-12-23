@@ -182,6 +182,11 @@ so `" 1"`, `"1_000"`, `"0x10"`, `"INF"`, `"1d"` and `""` were each a number in
 some languages and an error in others
 ([runtime#132](https://github.com/kanonak-protocol/runtime/issues/132)).
 
+A number is only as exact as the JSON reader that gave it. In Rust, this crate turns on `serde_json`'s
+`float_roundtrip`, which Cargo then applies to the whole program, so each number is the double nearest its
+digits. In Swift the host picks the reader, and on Linux Foundation's `JSONSerialization` can change a number's
+last digit, `-0.000423842864577` for one. Its text, `"-0.000423842864577"`, is read exactly in every port.
+
 List-family semantics are the SDK reference engine's, frozen as vectors:
 `Sum` on empty = 0; `Min`/`Max`/`Average`/`Median` on empty = loud error; `Count`
 type-agnostic; `Median` is the middle number once sorted, or on an even count

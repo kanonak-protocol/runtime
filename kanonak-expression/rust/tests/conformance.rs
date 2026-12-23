@@ -572,3 +572,11 @@ fn a_compiled_pattern_is_shared() {
         }
     });
 }
+
+/// A number a host reads from JSON is the nearest double to its digits, as the other ports' readers give it (runtime#125).
+#[test]
+fn a_literal_from_json_keeps_its_last_digit() {
+    let literal: J = serde_json::from_str(r#"{"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": 0.49729603715008125}"#).unwrap();
+    let value = evaluate(&literal, &mut (), &|_, _, _| Err(ExpressionError("a literal has no leaf".to_owned()))).unwrap();
+    assert_eq!(value, EvalValue::Num(0.49729603715008125));
+}
