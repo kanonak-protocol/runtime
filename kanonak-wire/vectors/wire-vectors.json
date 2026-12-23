@@ -115,6 +115,16 @@
       ]
     },
     {
+      "id": "utf8-byte-order-mark-kept",
+      "description": "a leading U+FEFF is a character of the text; a decoder that drops it loses it",
+      "bytes": "efbbbf61efbbbf",
+      "ops": [
+        { "op": "utf8", "n": 4, "expected": "\ufeffa" },
+        { "op": "utf8", "n": 3, "expected": "\ufeff" },
+        { "op": "expectEnd" }
+      ]
+    },
+    {
       "id": "len-prefixed-empty",
       "bytes": "0000",
       "ops": [
@@ -486,6 +496,39 @@
       "description": "36 chars with the four checked hyphens in place PLUS a stray trailing hyphen — must be InvalidUuid, never a panic or a silently short parse",
       "ops": [
         { "op": "uuid", "value": "01234567-89ab-cdef-0123-456789abcde-", "expectError": { "kind": "InvalidUuid" } }
+      ]
+    },
+    {
+      "id": "w-err-uuid-hyphens-for-digits-first",
+      "description": "a hyphen in place of a digit is no digit to skip: the first two here",
+      "ops": [
+        { "op": "uuid", "value": "--234567-89ab-cdef-0123-456789abcdef", "expectError": { "kind": "InvalidUuid" } }
+      ]
+    },
+    {
+      "id": "w-err-uuid-hyphens-for-digits-middle",
+      "ops": [
+        { "op": "uuid", "value": "01234567-89ab-cd---0123-456789abcdef", "expectError": { "kind": "InvalidUuid" } }
+      ]
+    },
+    {
+      "id": "w-err-uuid-hyphens-for-digits-last",
+      "ops": [
+        { "op": "uuid", "value": "01234567-89ab-cdef-0123-456789abcd--", "expectError": { "kind": "InvalidUuid" } }
+      ]
+    },
+    {
+      "id": "w-err-uuid-hyphens-for-digits-all",
+      "description": "36 hyphens, with not one digit",
+      "ops": [
+        { "op": "uuid", "value": "------------------------------------", "expectError": { "kind": "InvalidUuid" } }
+      ]
+    },
+    {
+      "id": "w-err-uuid-line-feed-after",
+      "description": "a line feed after 36 good characters, which a regular expression's $ lets by in some languages",
+      "ops": [
+        { "op": "uuid", "value": "01234567-89ab-cdef-0123-456789abcdef\n", "expectError": { "kind": "InvalidUuid" } }
       ]
     }
   ]
