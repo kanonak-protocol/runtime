@@ -219,7 +219,12 @@ namespace Kanonak.Expression
         }
 
         static double RoundHalfAway(double a)
-            => a < 0 ? -Math.Floor(-a + 0.5) : Math.Floor(a + 0.5);
+        {
+            // Never by adding a half: that sum is itself rounded, to the next whole number for some values (runtime#121).
+            double below = Math.Floor(Math.Abs(a));
+            double rounded = Math.Abs(a) - below >= 0.5 ? below + 1 : below;
+            return a < 0 ? -rounded : rounded;
+        }
 
         /// <summary>Polymorphic tx.Equals: scalars by value, refs by URI identity, lists
         /// never equal, cross-kind false. Never errors.</summary>
@@ -272,11 +277,50 @@ namespace Kanonak.Expression
 
         /// <summary>ECMAScript-style number-to-string (the RFC 8785 rule): integral
         /// without a decimal point; else shortest round-trip.</summary>
+        /// <summary>
+        /// ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number notation, plain while
+        /// -6 &lt; n &lt;= 21. "R" gives the shortest round-tripping digits on .NET Core 3.0 and later; only the
+        /// notation is re-derived.
+        /// </summary>
+        static string EcmaScriptDoubleToken(double d)
+        {
+            string sign = d < 0 ? "-" : "";
+            string shortest = Math.Abs(d).ToString("R", CultureInfo.InvariantCulture);
+            int e = shortest.IndexOf('E');
+            string mantissa = e < 0 ? shortest : shortest.Substring(0, e);
+            int exponent = e < 0 ? 0 : int.Parse(shortest.Substring(e + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+            int dot = mantissa.IndexOf('.');
+            string intPart = dot < 0 ? mantissa : mantissa.Substring(0, dot);
+            string fracPart = dot < 0 ? "" : mantissa.Substring(dot + 1);
+            string combined = intPart + fracPart;
+            string trimmed = combined.TrimStart('0');
+            int lead = combined.Length - trimmed.Length;
+            string digits = trimmed.TrimEnd('0');
+            int n = intPart.Length - lead + exponent;
+            int k = digits.Length;
+            string body;
+            if (k <= n && n <= 21)
+                body = digits + new string('0', n - k);
+            else if (0 < n && n <= 21)
+                body = digits.Substring(0, n) + "." + digits.Substring(n);
+            else if (-6 < n && n <= 0)
+                body = "0." + new string('0', -n) + digits;
+            else
+            {
+                int exp = n - 1;
+                string head = k == 1 ? digits : digits.Substring(0, 1) + "." + digits.Substring(1);
+                body = head + "e" + (exp >= 0 ? "+" : "-") + Math.Abs(exp).ToString(CultureInfo.InvariantCulture);
+            }
+            return sign + body;
+        }
+
+        /// <summary>ECMAScript's number-to-string.</summary>
         static string FormatNumber(double n)
         {
-            if (n == Math.Floor(n) && Math.Abs(n) < 1e21)
-                return ((long)n).ToString(System.Globalization.CultureInfo.InvariantCulture);
-            return n.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+            if (n == 0) return "0";
+            if (double.IsNaN(n)) return "NaN";
+            if (double.IsInfinity(n)) return n > 0 ? "Infinity" : "-Infinity";
+            return EcmaScriptDoubleToken(n);
         }
 
         static string JoinElement(object v)
@@ -673,7 +717,7 @@ namespace Kanonak.Expression
         /// <summary>The pinned ASCII expansions plus THIS engine's owed translations:
         /// `.` becomes the surrogate-pair-aware code-point alternation, and \b/\B become
         /// the explicit ASCII-boundary lookarounds.</summary>
-        static string ExpandShorthandClasses(string body, bool dotAll)
+        static string ExpandShorthandClasses(string body, bool dotAll, bool multiline)
         {
             var sb = new StringBuilder(body.Length + 32);
             bool inClass = false;
@@ -718,6 +762,11 @@ namespace Kanonak.Expression
                     sb.Append(dotAll ? DotAllPoints : DotNoNewline);
                     continue;
                 }
+                if (!inClass && c == '$' && !multiline)
+                {
+                    sb.Append(@"\z"); // this engine's own $ also matches before a final line feed (runtime#118)
+                    continue;
+                }
                 if (!inClass && c == '[') inClass = true;
                 else if (inClass && c == ']') inClass = false;
                 sb.Append(c);
@@ -753,7 +802,7 @@ namespace Kanonak.Expression
             Regex compiled;
             try
             {
-                compiled = new Regex(ExpandShorthandClasses(body, dotAll), opts);
+                compiled = new Regex(ExpandShorthandClasses(body, dotAll, opts.HasFlag(RegexOptions.Multiline)), opts);
             }
             catch (ArgumentException)
             {
@@ -1583,11 +1632,10 @@ namespace Kanonak.Expression
             {
                 var items = SourceList(node, ctx, resolve, options, frames);
                 var idx = Go(Operand(node, "itemIndex"), ctx, resolve, options, frames);
-                if (!(idx is double d) || d != Math.Floor(d) || d < 0)
+                if (!(idx is double d) || d != Math.Floor(d) || d < 0 || double.IsInfinity(d))
                     throw Err("ListItemAt itemIndex must be a non-negative integer");
-                int i = (int)d;
-                // Past the end is ABSENCE (the empty list); guard with IsSet.
-                return i < items.Count ? items[i] : new List<object>();
+                // Past the end is ABSENCE (the empty list); guard with IsSet. Compared as a double, since the index may not fit an int.
+                return d < items.Count ? items[(int)d] : new List<object>();
             }
 
             if (typ == MATCHES)
@@ -1907,10 +1955,9 @@ namespace Kanonak.Expression
                 var src = Trace(Operand(node, "source"), ctx, resolve, options, frames);
                 var idx = Trace(Operand(node, "itemIndex"), ctx, resolve, options, frames);
                 var items = src.Value as List<object> ?? new List<object> { src.Value };
-                if (!(idx.Value is double d) || d != Math.Floor(d) || d < 0)
+                if (!(idx.Value is double d) || d != Math.Floor(d) || d < 0 || double.IsInfinity(d))
                     throw Err("ListItemAt itemIndex must be a non-negative integer");
-                int i = (int)d;
-                object value = i < items.Count ? items[i] : new List<object>();
+                object value = d < items.Count ? items[(int)d] : new List<object>();
                 return Parent(typ, value, src, idx);
             }
 
