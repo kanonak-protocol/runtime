@@ -473,21 +473,68 @@ private func assertNamedReference(_ uri: String, where context: String) throws {
 // Canonicalization
 // ---------------------------------------------------------------------------
 
-/// The raw lexical token of a scalar — the input the canonical form
-/// normalizes. Bool -> "true"/"false", String -> as-is, JSONNumber -> its
-/// original token; Int/Int64/UInt64/Double supported for programmatic nodes.
-/// Anything else fails loudly.
-func lexical(_ value: Any) throws -> String {
+/// Past any exponent a double reaches, so a number's plain digits stay short.
+private let maxExponent = 400
+
+/// A number's value in canonical plain digits, whatever way its token writes
+/// it: `5.0` is `5`, `8E+2` is `800`.
+private func plainDigits(_ token: String) -> String? {
+    var rest = Substring(token)
+    let sign = rest.hasPrefix("-") ? "-" : ""
+    rest = rest.dropFirst(sign.count)
+    var shift = 0
+    if let e = rest.firstIndex(where: { $0 == "e" || $0 == "E" }) {
+        guard let exponent = Int(rest[rest.index(after: e)...]) else { return nil }
+        shift = exponent
+        rest = rest[..<e]
+    }
+    let parts = rest.split(separator: ".", omittingEmptySubsequences: false)
+    guard (-maxExponent...maxExponent).contains(shift), parts.count <= 2, let whole = parts.first, !whole.isEmpty,
+          parts.allSatisfy({ $0.utf8.allSatisfy { (0x30...0x39).contains($0) } }) else { return nil }
+    let zeros = { (count: Int) in String(repeating: "0", count: max(0, count)) }
+    let digits = Array(zeros(-shift) + String(whole) + String(parts.count == 2 ? parts[1] : "") + zeros(shift))
+    let point = whole.count + max(0, shift)
+    return try? canonicalDecimal(sign + String(digits[..<point]) + "." + String(digits[point...]))
+}
+
+/// The shortest plain digits that read back as the double nearest a number,
+/// which is all most JSON readers keep of it.
+private func doubleDigits(_ token: String) -> String? {
+    (try? canonicalDouble(token)).flatMap(plainDigits)
+}
+
+/// The text a scalar is hashed as. A string is its own text, and a double or
+/// float the token its carrier reads. Any other number is hashed by its value,
+/// where its datatype is an integer, a decimal, or one this library doesn't
+/// know, so every language hashes `5.0` as `5`. A datatype known to hold no
+/// number refuses one, and every datatype refuses what isn't a scalar, rather
+/// than hash a language's own way of writing it (runtime#136, runtime#102).
+private func lexical(_ prop: CodecProp, _ carrier: Carrier?, _ value: Any) throws -> String {
+    let number: String
     switch value {
     case let b as Bool: return b ? "true" : "false"
     case let s as String: return s
-    case let n as JSONNumber: return n.token
-    case let n as Int: return String(n)
-    case let n as Int64: return String(n)
-    case let n as UInt64: return String(n)
-    case let d as Double: return ecmaScriptDoubleToken(d)
+    case let n as JSONNumber: number = n.token
+    case let n as Int: number = String(n)
+    case let n as Int64: number = String(n)
+    case let n as UInt64: number = String(n)
+    case let d as Double: number = ecmaScriptDoubleToken(d)
     default:
-        throw CodecError("codec: unsupported scalar lexical \(type(of: value)) (\(value))")
+        throw CodecError(
+            "codec: \(prop.predicate): a value of \(prop.datatype ?? "no datatype") is a string, a number or a "
+            + "boolean, got \(type(of: value)) [not-a-scalar]")
+    }
+    switch carrier {
+    case .double, .float: return number
+    case nil, .integer, .decimal:
+        guard let digits = plainDigits(number), carrier != nil || digits == doubleDigits(number) else {
+            throw CodecError("codec: \(prop.predicate): a double doesn't hold \(number); pass its text [unsafe-number]")
+        }
+        return digits
+    default:
+        throw CodecError(
+            "codec: \(prop.predicate): \(prop.datatype ?? "no datatype") holds no number, got \(number); pass its "
+            + "text [number-in-text]")
     }
 }
 
@@ -498,20 +545,19 @@ private func canonicalValue(_ prop: CodecProp, _ raw: Any, _ schema: CodecSchema
         guard let m = raw as? [String: Any] else {
             throw CodecError(
                 "codec: object property \(prop.predicate) expects a reference ({\"$ref\": ...}) or an "
-                + "embedded node (a dictionary), got \(type(of: raw))")
+                + "embedded node (a dictionary), got \(type(of: raw)) [not-a-node]")
         }
         if let ref = m["$ref"] {
             guard let uri = ref as? String else {
-                throw CodecError("codec: object $ref must be a string, got \(type(of: ref))")
+                throw CodecError("codec: \(prop.predicate): $ref must be a string, got \(type(of: ref)) [not-a-scalar]")
             }
             return .ref(uri)
         }
         return try embeddedValue(prop, m, schema)
     }
-    let lex = try lexical(raw)
-    guard let datatype = prop.datatype, let carrier = carrierOf(datatype) else {
-        return .raw(lex)
-    }
+    let carrier = prop.datatype.flatMap(carrierOf)
+    let lex = try lexical(prop, carrier, raw)
+    guard let carrier else { return .raw(lex) }
     return .typed(carrier: carrier, lexical: lex)
 }
 
@@ -528,9 +574,8 @@ private func embeddedValue(_ prop: CodecProp, _ m: [String: Any], _ schema: Code
             + "named resource, pass a reference ({\"$ref\": ...})")
     }
     let types = try validatedTypes(m, where: "embedded value under \(prop.predicate)")
-    let explicitType = m["$type"] as? String ?? ""
-    let clsUri = explicitType.isEmpty ? (prop.range ?? "") : explicitType
-    if clsUri.isEmpty {
+    let explicitType = m["$type"] as? String
+    guard let clsUri = explicitType ?? prop.range else {
         throw CodecError(
             "codec: cannot map embedded value under \(prop.predicate): it carries no $type and the "
             + "property declares no range")
@@ -544,7 +589,7 @@ private func embeddedValue(_ prop: CodecProp, _ m: [String: Any], _ schema: Code
         for member in types {
             stmts.append(Statement(predicate: schema.typePredicate, value: .ref(member)))
         }
-    } else if !explicitType.isEmpty {
+    } else if let explicitType {
         stmts.append(Statement(predicate: schema.typePredicate, value: .ref(explicitType)))
     }
     var name: String?

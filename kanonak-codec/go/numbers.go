@@ -12,6 +12,9 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"regexp"
+	"strconv"
+	"strings"
 
 	canonical "github.com/kanonak-protocol/runtime/kanonak-canonical/go"
 )
@@ -153,6 +156,47 @@ func wholeNumber(value interface{}) (*big.Int, bool) {
 		return n, true
 	}
 	return nil, false
+}
+
+var numberToken = regexp.MustCompile(`^(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$`)
+
+// maxExponent is past any exponent a double reaches, so a number's plain
+// digits stay short.
+const maxExponent = 400
+
+// plainDigits is a number's value in canonical plain digits, whatever way its
+// token writes it: 5.0 is 5, 8E+2 is 800.
+func plainDigits(token string) (string, bool) {
+	parts := numberToken.FindStringSubmatch(token)
+	if parts == nil {
+		return "", false
+	}
+	sign, whole, fraction, shift := parts[1], parts[2], parts[3], 0
+	if parts[4] != "" {
+		var err error
+		if shift, err = strconv.Atoi(parts[4]); err != nil {
+			return "", false
+		}
+	}
+	if shift < -maxExponent || shift > maxExponent {
+		return "", false
+	}
+	digits := strings.Repeat("0", max(0, -shift)) + whole + fraction + strings.Repeat("0", max(0, shift))
+	point := len(whole) + max(0, shift)
+	canon, err := canonical.CanonicalDecimal(sign + digits[:point] + "." + digits[point:])
+	return canon, err == nil
+}
+
+// doubleDigits is the shortest plain digits that read back as the double
+// nearest a number, which is all most JSON readers keep of it, or "" when no
+// double is near it.
+func doubleDigits(token string) string {
+	double, err := canonical.CanonicalDouble(token)
+	if err != nil {
+		return ""
+	}
+	digits, _ := plainDigits(double)
+	return digits
 }
 
 // readJSONNumber is a value as JSON carries it, to its exact Go value: a wide
@@ -307,8 +351,8 @@ func convertValue(prop Prop, value interface{}, schema CodecSchema, convert numb
 	if _, isRef := m["$ref"]; isRef {
 		return value, nil
 	}
-	clsURI, _ := m["$type"].(string)
-	if clsURI == "" {
+	clsURI, isExplicit := m["$type"].(string)
+	if !isExplicit {
 		clsURI = prop.Range
 	}
 	cls, err := classFor(schema, clsURI)

@@ -7,6 +7,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.kanonak.canonical.CanonicalForm;
 import org.kanonak.canonical.CanonicalForm.Package;
@@ -324,11 +326,12 @@ public final class Codec {
         String targetKey = keyOf(target);
         List<String> members = new ArrayList<>();
         Object types = node.get("$types");
-        if (types instanceof List<?> list) {
+        if (types != null) {
+            if (!(types instanceof List<?> list) || !list.stream().allMatch(String.class::isInstance)) {
+                throw new IllegalArgumentException("typeMatches: $types must be a list of type URIs");
+            }
             for (Object m : list) {
-                if (m instanceof String s) {
-                    members.add(s);
-                }
+                members.add((String) m);
             }
         } else if (node.get("$type") instanceof String t && !t.isEmpty()) {
             members.add(t);
@@ -442,6 +445,70 @@ public final class Codec {
         return String.valueOf(value);
     }
 
+    private static final Pattern NUMBER_TOKEN =
+        Pattern.compile("(-?)([0-9]+)(?:\\.([0-9]+))?(?:[eE]([+-]?[0-9]{1,9}))?");
+
+    /** Past any exponent a double reaches, so a number's plain digits stay short. */
+    private static final int MAX_EXPONENT = 400;
+
+    /**
+     * A number's value in canonical plain digits, whatever way its token writes it: {@code 5.0} is {@code 5},
+     * {@code 8E+2} is {@code 800}. Null when it can't be written so.
+     */
+    private static String plainDigits(String token) {
+        Matcher parts = NUMBER_TOKEN.matcher(token);
+        if (!parts.matches()) {
+            return null;
+        }
+        int shift = parts.group(4) == null ? 0 : Integer.parseInt(parts.group(4));
+        if (Math.abs(shift) > MAX_EXPONENT) {
+            return null;
+        }
+        String whole = parts.group(2);
+        String fraction = parts.group(3) == null ? "" : parts.group(3);
+        String digits = "0".repeat(Math.max(0, -shift)) + whole + fraction + "0".repeat(Math.max(0, shift));
+        int point = whole.length() + Math.max(0, shift);
+        return Datatypes.canonicalDecimal(parts.group(1) + digits.substring(0, point) + "." + digits.substring(point));
+    }
+
+    /**
+     * The shortest plain digits that read back as the double nearest a number, which is all most JSON readers keep
+     * of it.
+     */
+    private static String doubleDigits(String token) {
+        return plainDigits(Datatypes.canonicalDouble(token));
+    }
+
+    /**
+     * The text a scalar is hashed as. A string is its own text, and a double or float the token its
+     * carrier reads. Any other number is hashed by its value, where its datatype is an integer, a decimal,
+     * or one this library doesn't know, so every language hashes 5.0 as 5. A datatype known to hold no
+     * number refuses one, and every datatype refuses what isn't a scalar, rather than hash a language's
+     * own way of writing it (runtime#136, runtime#102).
+     */
+    private static String hashedText(CodecProp prop, Carrier carrier, Object raw) {
+        if (raw == null || raw instanceof Map<?, ?> || raw instanceof Iterable<?> || raw.getClass().isArray()) {
+            throw new IllegalArgumentException(prop.predicate() + ": a value of " + prop.datatype()
+                + " is a string, a number or a boolean, got "
+                + (raw == null ? "null" : raw.getClass().getSimpleName()) + " [not-a-scalar]");
+        }
+        if (!(raw instanceof Number || raw instanceof JsonNumber) || carrier == Carrier.DOUBLE || carrier == Carrier.FLOAT) {
+            return lexical(raw);
+        }
+        if (carrier != null && carrier != Carrier.INTEGER && carrier != Carrier.DECIMAL) {
+            throw new IllegalArgumentException(prop.predicate() + ": " + prop.datatype() + " holds no number, got "
+                + raw + "; pass its text [number-in-text]");
+        }
+        // Double.toString isn't always the shortest: it writes the smallest double as 4.9E-324, and not 5e-324.
+        String token = raw instanceof Double ? Datatypes.canonicalDouble(raw.toString()) : raw.toString();
+        String digits = plainDigits(token);
+        if (digits == null || (carrier == null && !digits.equals(doubleDigits(token)))) {
+            throw new IllegalArgumentException(
+                prop.predicate() + ": a double doesn't hold " + raw + "; pass its text [unsafe-number]");
+        }
+        return digits;
+    }
+
     @SuppressWarnings("unchecked")
     private static Value valueOf(CodecProp prop, Object raw, CodecSchema schema) {
         if ("object".equals(prop.kind())) {
@@ -449,20 +516,25 @@ public final class Codec {
             if (raw instanceof Map<?, ?> m) {
                 Map<String, Object> map = (Map<String, Object>) m;
                 if (map.containsKey("$ref")) {
-                    return new Value.Ref(String.valueOf(map.get("$ref")));
+                    if (!(map.get("$ref") instanceof String uri)) {
+                        throw new IllegalArgumentException(prop.predicate() + ": $ref must be a string, got "
+                            + (map.get("$ref") == null ? "null" : map.get("$ref").getClass().getSimpleName())
+                            + " [not-a-scalar]");
+                    }
+                    return new Value.Ref(uri);
                 }
                 return embeddedValue(prop, map, schema);
             }
             throw new IllegalArgumentException(
                 "Object property " + prop.predicate() + " expects a reference ({\"$ref\": ...}) "
                     + "or an embedded node (a map), got "
-                    + (raw == null ? "null" : raw.getClass().getSimpleName()));
+                    + (raw == null ? "null" : raw.getClass().getSimpleName()) + " [not-a-node]");
         }
         Carrier carrier = Carrier.of(prop.datatype());
         if (carrier == null) {
-            return new Value.Raw(lexical(raw));
+            return new Value.Raw(hashedText(prop, null, raw));
         }
-        return new Value.Typed(carrier, lexical(raw));
+        return new Value.Typed(carrier, hashedText(prop, carrier, raw));
     }
 
     /**

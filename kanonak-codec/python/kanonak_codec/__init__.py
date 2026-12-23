@@ -38,6 +38,7 @@ integer and decimal value in its JSON form, as kanonak-protocol 4.11.0's
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
@@ -55,7 +56,9 @@ from kanonak_canonical import (
     Statement,
     Subject,
     TypedScalar,
+    Carrier,
     canonical_decimal,
+    canonical_double,
     canonical_form as _canonical_form,
     canonical_hash as _canonical_hash,
     canonical_integer,
@@ -175,17 +178,63 @@ def _assert_named_reference(uri: str, where: str) -> None:
         )
 
 
-def _lexical(value: Any) -> str:
-    """The raw lexical token of a scalar — the input the canonical form normalizes."""
-    if isinstance(value, bool):
-        return "true" if value else "false"
-    if isinstance(value, str):
-        return value
-    if isinstance(value, Decimal):
-        # str writes a decimal past six zeros after the point, or with a large
-        # exponent, as -1E-21, which the canonical form refuses (runtime#74).
-        return format(value, "f")
-    return str(value)
+_NUMBER_TOKEN = re.compile(r"(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?")
+
+# Past any exponent a double reaches, so a number's plain digits stay short.
+_MAX_EXPONENT = 400
+
+
+def _plain_digits(token: str) -> Optional[str]:
+    """A number's value in canonical plain digits, whatever way its token writes
+    it: ``5.0`` is ``5``, ``8E+2`` is ``800``."""
+    parts = _NUMBER_TOKEN.fullmatch(token)
+    if parts is None:
+        return None
+    sign, whole, fraction, exponent = parts.groups()
+    # int() refuses more digits than Python's limit, in an error of its own.
+    if exponent is not None and len(exponent) > 5:
+        return None
+    shift = int(exponent or 0)
+    if abs(shift) > _MAX_EXPONENT:
+        return None
+    digits = "0" * max(0, -shift) + whole + (fraction or "") + "0" * max(0, shift)
+    point = max(0, -shift) + len(whole) + shift
+    return canonical_decimal(f"{sign}{digits[:point]}.{digits[point:]}")
+
+
+def _double_digits(token: str) -> Optional[str]:
+    """The shortest plain digits that read back as the double nearest a number,
+    which is all most JSON readers keep of it."""
+    return _plain_digits(canonical_double(token))
+
+
+def _lexical(prop: Dict[str, Any], raw: Any) -> str:
+    """The text a scalar is hashed as. A string is its own text, and a double or
+    float the token its carrier reads. Any other number is hashed by its value,
+    where its datatype is an integer, a decimal, or one this library doesn't
+    know, so every language hashes ``5.0`` as ``5``. A datatype known to hold no
+    number refuses one, and every datatype refuses what isn't a scalar, rather
+    than hash a language's own way of writing it (runtime#136, runtime#102)."""
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
+    if raw is None or isinstance(raw, (Mapping, list, tuple, set, frozenset)):
+        raise ValueError(
+            f"{prop['predicate']}: a value of {prop['datatype']} is a string, a number or a boolean, "
+            f"got {type(raw).__name__} [not-a-scalar]"
+        )
+    if not isinstance(raw, (int, float, Decimal)):
+        return str(raw)
+    carrier = carrier_of(prop["datatype"])
+    if carrier in (Carrier.DOUBLE, Carrier.FLOAT):
+        return format(raw, "f") if isinstance(raw, Decimal) else str(raw)
+    if carrier not in (None, Carrier.INTEGER, Carrier.DECIMAL):
+        raise ValueError(
+            f"{prop['predicate']}: {prop['datatype']} holds no number, got {raw}; pass its text [number-in-text]"
+        )
+    digits = _plain_digits(str(raw))
+    if digits is None or (carrier is None and digits != _double_digits(str(raw))):
+        raise ValueError(f"{prop['predicate']}: a double doesn't hold {raw}; pass its text [unsafe-number]")
+    return digits
 
 
 # ---------------------------------------------------------------------------
@@ -328,6 +377,8 @@ def type_matches(node: Mapping, class_uri: str, schema: Dict[str, Any]) -> bool:
     if members is None:
         primary = node.get("$type")
         members = [primary] if primary else []
+    if not isinstance(members, (list, tuple)) or not all(isinstance(m, str) for m in members):
+        raise ValueError("type_matches: $types must be a list of type URIs")
     for member in members:
         try:
             cls = _class_for(schema, member)
@@ -387,17 +438,21 @@ def _value(prop: Dict[str, Any], raw: Any, schema: Dict[str, Any]):
         # A node: a reference (``{"$ref"}``) or an embedded resource.
         if isinstance(raw, dict):
             if "$ref" in raw:
+                if not isinstance(raw["$ref"], str):
+                    raise ValueError(
+                        f"{prop['predicate']}: $ref must be a string, got {type(raw['$ref']).__name__} [not-a-scalar]"
+                    )
                 return Reference(raw["$ref"])
             return _embedded_value(prop, raw, schema)
         raise ValueError(
             f"Object property {prop['predicate']} expects a reference "
             "({'$ref': ...}) or an embedded node (a dict), got "
-            f"{type(raw).__name__}"
+            f"{type(raw).__name__} [not-a-node]"
         )
     carrier = carrier_of(prop["datatype"])
     if carrier is None:
-        return RawScalar(_lexical(raw))
-    return TypedScalar(carrier, _lexical(raw))
+        return RawScalar(_lexical(prop, raw))
+    return TypedScalar(carrier, _lexical(prop, raw))
 
 
 def _embedded_value(prop: Dict[str, Any], mapping: Dict[str, Any], schema: Dict[str, Any]) -> Embedded:
