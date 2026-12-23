@@ -754,7 +754,7 @@ public final class Expression {
         }
         return switch (kind) {
             case TRIM_END -> trimEnd(text);
-            case TO_UPPER -> text.toUpperCase(Locale.ROOT);
+            case TO_UPPER -> toUpper(text);
             case TO_LOWER -> toLowerWithFinalSigma(text);
             case FIRST_CHAR -> text.isEmpty() ? "" : text.substring(0, Character.charCount(text.codePointAt(0)));
         };
@@ -768,19 +768,30 @@ public final class Expression {
     }
 
     /**
+     * One code point at a time: {@code String.toUpperCase} copies its whole result for each one
+     * that maps to several, so a long text of {@code ß} takes time that grows with its square.
+     */
+    private static String toUpper(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        text.codePoints().forEach(c -> out.append(Character.toString(c).toUpperCase(Locale.ROOT)));
+        return out.toString();
+    }
+
+    /**
      * Java's own Final_Sigma reads word boundaries rather than Case_Ignorable, so {@code "Α1Σ"}
-     * gives {@code ς} there. So each {@code Σ} is decided here, and the text between lowercases
-     * with {@code Locale.ROOT}, where no other condition of SpecialCasing applies.
+     * gives {@code ς} there. So each {@code Σ} is decided here, and every other code point
+     * lowercases alone, as in {@link #toUpper}, with {@code Locale.ROOT}, where no other condition
+     * of SpecialCasing applies.
      */
     private static String toLowerWithFinalSigma(String text) {
         StringBuilder out = new StringBuilder(text.length());
-        int from = 0;
-        for (int sigma = text.indexOf(CAPITAL_SIGMA); sigma >= 0; sigma = text.indexOf(CAPITAL_SIGMA, from)) {
-            out.append(text.substring(from, sigma).toLowerCase(Locale.ROOT));
-            out.append(casedBefore(text, sigma) && !casedAfter(text, sigma + 1) ? '\u03C2' : '\u03C3');
-            from = sigma + 1;
+        for (int i = 0; i < text.length(); ) {
+            int c = text.codePointAt(i);
+            if (c == CAPITAL_SIGMA) out.append(casedBefore(text, i) && !casedAfter(text, i + 1) ? '\u03C2' : '\u03C3');
+            else out.append(Character.toString(c).toLowerCase(Locale.ROOT));
+            i += Character.charCount(c);
         }
-        return out.append(text.substring(from).toLowerCase(Locale.ROOT)).toString();
+        return out.toString();
     }
 
     // A code point both cased and case-ignorable, such as U+02B0, is skipped as case-ignorable, as

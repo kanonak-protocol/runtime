@@ -9,6 +9,6 @@ const sameOnceComposed = (answer, most) =>
 export const KNOWN = [
   {
     issue: 111,
-    explains: ({ input, answer, most }) => /\p{M}/u.test(input.text) && sameOnceComposed(answer, most),
+    explains: ({ input, answer, most }) => input.kind !== 'normalize' && /\p{M}/u.test(input.text) && sameOnceComposed(answer, most),
   },
 ];

@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/hex"
+	"fmt"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -71,6 +73,137 @@ func (r *reader) value() canonical.Value {
 	}
 }
 
+func (r *reader) text() string { return text(r.token()) }
+
+// term is a bound value, or a node or what a node's field holds.
+func (r *reader) term() interface{} {
+	token := r.token()
+	switch token[0] {
+	case 'x':
+		return text(token)
+	case 'd':
+		return math.Float64frombits(must(strconv.ParseUint(token[1:], 16, 64)))
+	case 't', 'f':
+		return token == "t"
+	case 'l':
+		return many(r, r.term)
+	case 'r':
+		return expression.Ref{URI: r.text()}
+	case 'n':
+		node := map[string]interface{}{"type": r.text()}
+		many(r, func() bool {
+			field := r.text()
+			node[field] = r.term()
+			return true
+		})
+		return node
+	default:
+		panic("no term starts with " + token)
+	}
+}
+
+func hexed(value string) string { return "x" + hex.EncodeToString([]byte(value)) }
+
+func written(value expression.Value) string {
+	switch value := value.(type) {
+	case string:
+		return hexed(value)
+	case expression.Ref:
+		return "r " + hexed(value.URI)
+	case float64:
+		if math.IsNaN(value) {
+			return "nan"
+		}
+		return fmt.Sprintf("d%016x", math.Float64bits(value))
+	case []expression.Value:
+		all := []string{"l", strconv.Itoa(len(value))}
+		for _, item := range value {
+			all = append(all, written(item))
+		}
+		return strings.Join(all, " ")
+	default:
+		panic(fmt.Sprintf("%T is no value", value))
+	}
+}
+
+func traced(trace *expression.TraceNode) string {
+	left, right := "-", "-"
+	if trace.HasRefs {
+		left, right = hexed(trace.LeftRef), hexed(trace.RightRef)
+	}
+	all := []string{hexed(trace.Type), written(trace.Value), left, right, strconv.Itoa(len(trace.Children))}
+	for _, child := range trace.Children {
+		all = append(all, traced(child))
+	}
+	return strings.Join(all, " ")
+}
+
+const (
+	variableType = "kanonak.org/transformations/VarRef"
+	sameType     = "example.org/host/Same"
+)
+
+func (r *reader) evaluated() string {
+	bound := map[string]expression.Value{}
+	many(r, func() bool {
+		name := r.text()
+		bound[name] = r.term()
+		return true
+	})
+	closures := expression.ClosureTable{}
+	many(r, func() bool {
+		reached := map[string][]string{}
+		closures[r.text()] = reached
+		many(r, func() bool {
+			from := r.text()
+			reached[from] = many(r, r.text)
+			return true
+		})
+		return true
+	})
+	tree := expression.Node(r.term().(map[string]interface{}))
+	refuse := func(why string) { panic(&expression.Error{Msg: why}) }
+	variable := func(node expression.Node) expression.Value {
+		name, _ := node["varName"].(string)
+		value, known := bound[name]
+		if node.Type() != variableType || !known {
+			refuse("the host has no such leaf")
+		}
+		return value
+	}
+	resolve := func(node expression.Node, ctx interface{}, again func(expression.Node, interface{}) expression.Value) expression.Value {
+		if node.Type() != sameType {
+			return variable(node)
+		}
+		of, isNode := node["of"].(map[string]interface{})
+		if !isNode {
+			refuse("Same is missing of")
+		}
+		return again(of, ctx)
+	}
+	resolveRef := func(node expression.Node, ctx interface{}) string {
+		ref, isRef := variable(node).(expression.Ref)
+		if !isRef {
+			refuse("the variable is no reference")
+		}
+		return ref.URI
+	}
+	options := &expression.Options{Closures: closures, ResolveRef: resolveRef}
+	value, valueErr := expression.EvaluateWithOptions(tree, nil, resolve, options)
+	trace, traceErr := expression.Explain(tree, nil, resolve, options)
+	if (valueErr == nil) != (traceErr == nil) {
+		panic("evaluate and explain disagree")
+	}
+	if traceErr != nil {
+		return "!"
+	}
+	if written(value) != written(trace.Value) {
+		panic("evaluate and explain disagree")
+	}
+	must(expression.Align(tree, trace))
+	return encode(traced(trace))
+}
+
 func result(line string) (outcome string) {
 	defer func() {
 		if recover() != nil {
@@ -98,6 +231,26 @@ func result(line string) (outcome string) {
 			return "!"
 		}
 		return encode(lexical)
+	}
+	if what == "evaluate" || what == "near" {
+		return r.evaluated()
+	}
+	if what == "concat" {
+		list, err := expression.Concat(many(r, func() expression.ConcatPart {
+			return expression.ConcatPart{Type: r.text(), Value: r.term()}
+		}))
+		if err != nil {
+			return "!"
+		}
+		return encode(written(list))
+	}
+	if what == "normalize" {
+		kind := expression.NormalizeKind(r.text())
+		normalized, err := expression.Normalize(r.text(), kind)
+		if err != nil {
+			return "!"
+		}
+		return encode(normalized)
 	}
 	pkg := canonical.Package{Subjects: many(r, func() canonical.Subject {
 		uri := text(r.token())
