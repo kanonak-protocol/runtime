@@ -598,6 +598,7 @@ jobs:
         run: |
           python3 .github/scripts/release_plan.py plan
           python3 .github/scripts/release_plan.py vectors
+          python3 .github/scripts/release_plan.py requirements
           python3 .github/scripts/release_plan.py swift
 
   # ============ PREFLIGHT: CREDENTIALS (before ANYTHING publishes) ============
