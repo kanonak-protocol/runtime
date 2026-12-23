@@ -135,6 +135,7 @@
     { "id": "base64-rejects-vertical-tab-inside", "carrier": "base64Binary", "input": "QU\u000bJD", "expectError": true },
     { "id": "base64-rejects-no-break-space-inside", "carrier": "base64Binary", "input": "QU\u00a0JD", "expectError": true },
     { "id": "string-supplementary-letter-and-acute-unchanged", "carrier": "string", "input": "\ud800\udc61\u0301", "expected": "\ud800\udc61\u0301" },
-    { "id": "string-supplementary-ideograph-and-grave-unchanged", "carrier": "string", "input": "\ud840\udc69\u0300", "expected": "\ud840\udc69\u0300" }
+    { "id": "string-supplementary-ideograph-and-grave-unchanged", "carrier": "string", "input": "\ud840\udc69\u0300", "expected": "\ud840\udc69\u0300" },
+    { "id": "string-letter-between-keeps-an-accent-from-joining", "carrier": "string", "input": "i\ud804\udfc2\u0300\u0316", "expected": "i\ud804\udfc2\u0316\u0300" }
   ]
 }
