@@ -447,7 +447,7 @@ def _value(prop: Dict[str, Any], raw: Any, schema: Dict[str, Any]):
         raise ValueError(
             f"Object property {prop['predicate']} expects a reference "
             "({'$ref': ...}) or an embedded node (a dict), got "
-            f"{type(raw).__name__}"
+            f"{type(raw).__name__} [not-a-node]"
         )
     carrier = carrier_of(prop["datatype"])
     if carrier is None:

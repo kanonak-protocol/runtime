@@ -716,6 +716,33 @@
       "expectError": "not-a-scalar"
     },
     {
+      "id": "list-where-a-node-belongs-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "part": [[null]] }
+      ],
+      "why": "a field that holds nodes takes a list of them, and no list inside it",
+      "expectError": "not-a-node"
+    },
+    {
+      "id": "null-where-a-node-belongs-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "part": [null] }
+      ],
+      "why": "a null in a list of nodes names none",
+      "expectError": "not-a-node"
+    },
+    {
+      "id": "text-where-a-node-belongs-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "part": "data.example/values@1.0.0/v2" }
+      ],
+      "why": "a node is a map: a reference by its text alone is written { \"$ref\": ... }",
+      "expectError": "not-a-node"
+    },
+    {
       "id": "empty-embedded-type-cannot-hash",
       "schema": "scalars",
       "nodes": [

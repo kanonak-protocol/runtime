@@ -531,7 +531,7 @@ namespace Kanonak.Codec
                 throw new ArgumentException(
                     "Object property " + prop.Predicate + " expects a reference " +
                     "({\"$ref\": ...}) or an embedded node (a map), got " +
-                    (raw == null ? "null" : raw.GetType().Name));
+                    (raw == null ? "null" : raw.GetType().Name) + " [not-a-node]");
             }
 
             Carrier? carrier = CarrierMap.CarrierOf(prop.Datatype);

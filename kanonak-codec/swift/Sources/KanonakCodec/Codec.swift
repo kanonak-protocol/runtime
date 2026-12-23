@@ -545,7 +545,7 @@ private func canonicalValue(_ prop: CodecProp, _ raw: Any, _ schema: CodecSchema
         guard let m = raw as? [String: Any] else {
             throw CodecError(
                 "codec: object property \(prop.predicate) expects a reference ({\"$ref\": ...}) or an "
-                + "embedded node (a dictionary), got \(type(of: raw))")
+                + "embedded node (a dictionary), got \(type(of: raw)) [not-a-node]")
         }
         if let ref = m["$ref"] {
             guard let uri = ref as? String else {
