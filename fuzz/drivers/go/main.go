@@ -2,13 +2,16 @@ package main
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"math"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 
 	canonical "github.com/kanonak-protocol/runtime/kanonak-canonical/go"
+	codec "github.com/kanonak-protocol/runtime/kanonak-codec/go"
 	expression "github.com/kanonak-protocol/runtime/kanonak-expression/go"
 )
 
@@ -100,6 +103,142 @@ func (r *reader) term() interface{} {
 	default:
 		panic("no term starts with " + token)
 	}
+}
+
+// json is a JSON value, its numbers held by their own text.
+func (r *reader) json() interface{} {
+	token := r.token()
+	switch token[0] {
+	case 'x':
+		return text(token)
+	case 'j':
+		return json.Number(text(token))
+	case 't', 'f':
+		return token == "t"
+	case 'z':
+		return nil
+	case 'l':
+		return many(r, r.json)
+	case 'o':
+		object := map[string]interface{}{}
+		many(r, func() bool {
+			name := r.text()
+			object[name] = r.json()
+			return true
+		})
+		return object
+	default:
+		panic("no JSON starts with " + token)
+	}
+}
+
+func wire(value interface{}) string {
+	switch value := value.(type) {
+	case nil:
+		return "z"
+	case bool:
+		if value {
+			return "t"
+		}
+		return "f"
+	case string:
+		return hexed(value)
+	case []interface{}:
+		all := fmt.Sprintf("l %d", len(value))
+		for _, item := range value {
+			all += " " + wire(item)
+		}
+		return all
+	case map[string]interface{}:
+		fields := make([]string, 0, len(value))
+		for name, held := range value {
+			fields = append(fields, " "+hexed(name)+" "+wire(held))
+		}
+		sort.Strings(fields)
+		return fmt.Sprintf("o %d", len(fields)) + strings.Join(fields, "")
+	default:
+		return "j" + hex.EncodeToString(must(json.Marshal(value)))
+	}
+}
+
+var schema codec.CodecSchema
+
+func packageOf(label *string) codec.PackageContext {
+	return codec.PackageContext{Publisher: "example.com", PackageName: "data", Version: "1.0.0", Label: label}
+}
+
+func (r *reader) node() map[string]interface{} { return r.json().(map[string]interface{}) }
+
+func (r *reader) packaged() string {
+	var label *string
+	if token := r.token(); token != "-" {
+		decoded := text(token)
+		label = &decoded
+	}
+	var nodes []map[string]interface{}
+	for _, node := range r.json().([]interface{}) {
+		nodes = append(nodes, node.(map[string]interface{}))
+	}
+	form, err := codec.CanonicalForm(nodes, schema, packageOf(label))
+	if err != nil {
+		return "!"
+	}
+	return encode(form) + " " + must(codec.ContentHash(nodes, schema, packageOf(label)))
+}
+
+func (r *reader) write() string {
+	written, err := codec.Serialize(r.node(), schema)
+	if err != nil {
+		return "!"
+	}
+	return encode(wire(written))
+}
+
+func (r *reader) read() string {
+	node, err := codec.Deserialize(r.node(), schema)
+	if err != nil {
+		return "!"
+	}
+	extra := []string{}
+	if stated, has := node["$extra"].(map[string]interface{}); has {
+		for name := range stated {
+			extra = append(extra, name)
+		}
+	}
+	sort.Strings(extra)
+	names := fmt.Sprintf("l %d", len(extra))
+	for _, name := range extra {
+		names += " " + hexed(name)
+	}
+	hashed := "-"
+	if form, err := codec.CanonicalForm([]map[string]interface{}{node}, schema, packageOf(nil)); err == nil {
+		hashed = hexed(form)
+	}
+	return encode(names + " " + wire(must(codec.Serialize(node, schema))) + " " + hashed)
+}
+
+func (r *reader) is() string {
+	classURI := r.text()
+	matches, err := codec.TypeMatches(r.node(), classURI, schema)
+	if err != nil {
+		return "!"
+	}
+	if matches {
+		return encode("1")
+	}
+	return encode("0")
+}
+
+func (r *reader) member() string {
+	found, known := codec.LookupEnumMember(schema, r.text())
+	if !known {
+		return encode("-")
+	}
+	var label interface{}
+	if found.Member.Label != "" {
+		label = found.Member.Label
+	}
+	return encode(wire([]interface{}{found.EnumType, found.URI, label}))
 }
 
 func hexed(value string) string { return "x" + hex.EncodeToString([]byte(value)) }
@@ -232,6 +371,18 @@ func result(line string) (outcome string) {
 		}
 		return encode(lexical)
 	}
+	switch what {
+	case "package":
+		return r.packaged()
+	case "write":
+		return r.write()
+	case "read":
+		return r.read()
+	case "is":
+		return r.is()
+	case "member":
+		return r.member()
+	}
 	if what == "evaluate" || what == "near" {
 		return r.evaluated()
 	}
@@ -247,6 +398,9 @@ func result(line string) (outcome string) {
 }
 
 func main() {
+	if err := json.Unmarshal(must(os.ReadFile(os.Args[3])), &schema); err != nil {
+		panic(err)
+	}
 	input := string(must(os.ReadFile(os.Args[1])))
 	var output strings.Builder
 	for _, line := range strings.Split(strings.TrimSuffix(input, "\n"), "\n") {

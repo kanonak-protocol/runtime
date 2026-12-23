@@ -4,7 +4,7 @@ const CARRIERS = [
   'integer', 'decimal', 'double', 'float', 'boolean', 'string', 'anyURI', 'langString', 'dateTime', 'date', 'time',
   'hexBinary', 'base64Binary',
 ];
-const DATATYPES = [
+export const DATATYPES = [
   'integer', 'long', 'int', 'short', 'byte', 'unsignedLong', 'unsignedInt', 'unsignedShort', 'unsignedByte',
   'nonNegativeInteger', 'positiveInteger', 'nonPositiveInteger', 'negativeInteger', 'decimal', 'double', 'float',
   'boolean', 'string', 'normalizedString', 'token', 'anyURI', 'dateTime', 'date', 'time', 'hexBinary', 'base64Binary',
@@ -30,7 +30,7 @@ const COMPOSED = Array.from({ length: 0x3100 }, (_, point) => String.fromCodePoi
   .filter((parts) => parts.length > 1 && parts.join('').normalize('NFC').length === 1);
 const SPLITTING_MARKS = MARKS.filter((c) => [...c.normalize('NFD')].length > 1);
 
-class Canonical {
+export class Canonical {
   constructor(seed) {
     this.random = new Random(seed);
   }
@@ -235,7 +235,7 @@ class Canonical {
   }
 }
 
-const encode = (text) => 'x' + Buffer.from(text, 'utf8').toString('hex');
+export const encode = (text) => 'x' + Buffer.from(text, 'utf8').toString('hex');
 
 export function generate(seed, count) {
   const canonical = new Canonical(seed);

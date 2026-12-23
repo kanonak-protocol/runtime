@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import * as canonical from './canonical.mjs';
+import * as codec from './codec.mjs';
 import { compare, gone, report } from './compare.mjs';
 import * as expressions from './expressions.mjs';
 import { KNOWN } from './known.mjs';
@@ -17,6 +18,7 @@ import { PORTS } from './ports.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'fuzz', '.out');
+const SCHEMA = join(OUT, 'schema.json');
 
 const { values: options } = parseArgs({
   options: {
@@ -53,7 +55,7 @@ async function outcomes(name, inputs, count) {
   for (const command of PORTS[name].build) await execute(name, placed(command));
   const results = join(out, 'results.txt');
   rmSync(results, { force: true });
-  await execute(name, [...placed(PORTS[name].run), inputs, results]);
+  await execute(name, [...placed(PORTS[name].run), inputs, results, SCHEMA]);
   const lines = readFileSync(results, 'utf8').trimEnd().split('\n');
   if (lines.length !== count) throw new Error(`${name} gave ${lines.length} results for ${count} inputs`);
   return lines;
@@ -61,7 +63,8 @@ async function outcomes(name, inputs, count) {
 
 console.log(`seed ${seed}, ${options.count} inputs of each kind, ports ${names.join(', ')}`);
 mkdirSync(OUT, { recursive: true });
-const inputs = [canonical, patterns, expressions].flatMap(({ generate }) => generate(seed, Number(options.count)));
+writeFileSync(SCHEMA, JSON.stringify(codec.SCHEMA));
+const inputs = [canonical, codec, patterns, expressions].flatMap(({ generate }) => generate(seed, Number(options.count)));
 const file = join(OUT, 'inputs.txt');
 writeFileSync(file, inputs.join('\n') + '\n');
 

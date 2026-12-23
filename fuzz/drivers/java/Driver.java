@@ -2,8 +2,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -16,6 +19,10 @@ import org.kanonak.canonical.CanonicalForm.Subject;
 import org.kanonak.canonical.CanonicalForm.Value;
 import org.kanonak.canonical.Carrier;
 import org.kanonak.canonical.Datatypes;
+import org.kanonak.codec.Codec;
+import org.kanonak.codec.CodecSchema;
+import org.kanonak.codec.JsonNumber;
+import org.kanonak.codec.PackageContext;
 import org.kanonak.expression.Expression;
 import org.kanonak.expression.Expression.ExpressionError;
 import org.kanonak.expression.Expression.Ref;
@@ -111,6 +118,85 @@ public final class Driver {
         return String.join(" ", all);
     }
 
+    /** A JSON value, its numbers held by their own text. */
+    private Object json() {
+        String token = token();
+        switch (token.charAt(0)) {
+            case 'x': return decode(token);
+            case 'j': return new JsonNumber(decode(token));
+            case 't': return true;
+            case 'f': return false;
+            case 'z': return null;
+            case 'l': return many(this::json);
+            case 'o': {
+                Map<String, Object> object = new LinkedHashMap<>();
+                many(() -> { String name = text(); return object.put(name, json()); });
+                return object;
+            }
+            default: throw new IllegalStateException("no JSON starts with " + token);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> node() { return (Map<String, Object>) json(); }
+
+    private static String wire(Object value) {
+        if (value == null) return "z";
+        if (value instanceof Boolean held) return held ? "t" : "f";
+        if (value instanceof String string) return hexed(string);
+        if (value instanceof JsonNumber || value instanceof Number) return "j" + encode(value.toString()).substring(1);
+        if (value instanceof Collection<?> items) {
+            StringBuilder all = new StringBuilder("l " + items.size());
+            for (Object item : items) all.append(' ').append(wire(item));
+            return all.toString();
+        }
+        Map<?, ?> object = (Map<?, ?>) value;
+        List<String> fields = new ArrayList<>();
+        object.forEach((name, held) -> fields.add(" " + hexed((String) name) + " " + wire(held)));
+        fields.sort(null);
+        return "o " + fields.size() + String.join("", fields);
+    }
+
+    private static CodecSchema schema;
+
+    private static PackageContext packageOf(String label) { return new PackageContext("example.com", "data", "1.0.0", label); }
+
+    @SuppressWarnings("unchecked")
+    private String packaged() {
+        String label = token();
+        PackageContext pkg = packageOf(label.equals("-") ? null : decode(label));
+        List<Map<String, Object>> nodes = (List<Map<String, Object>>) json();
+        return encode(Codec.canonicalForm(nodes, schema, pkg)) + " " + Codec.contentHash(nodes, schema, pkg);
+    }
+
+    private static String formOf(Map<String, Object> node) {
+        try {
+            return Codec.canonicalForm(List.of(node), schema, packageOf(null));
+        } catch (IllegalArgumentException e) {
+            if (e.getClass() != IllegalArgumentException.class) throw e;
+            return null;
+        }
+    }
+
+    private String read() {
+        Map<String, Object> node = Codec.deserialize(node(), schema);
+        List<String> extra = new ArrayList<>();
+        if (node.get("$extra") instanceof Map<?, ?> stated) stated.keySet().forEach(name -> extra.add(hexed((String) name)));
+        extra.sort(null);
+        String names = String.join(" ", extra.isEmpty() ? List.of("l 0") : List.of("l " + extra.size(), String.join(" ", extra)));
+        return encode(names + " " + wire(Codec.serialize(node, schema)) + " " + hexed(formOf(node)));
+    }
+
+    private String is() {
+        String classUri = text();
+        return encode(Codec.typeMatches(node(), classUri, schema) ? "1" : "0");
+    }
+
+    private String member() {
+        Codec.EnumMemberMatch found = Codec.enumMember(schema, text());
+        return encode(found == null ? "-" : wire(Arrays.asList(found.enumType(), found.uri(), found.member().label())));
+    }
+
     private static final class Disagreement extends RuntimeException {}
 
     private static <T> T attempt(Supplier<T> run) {
@@ -160,6 +246,14 @@ public final class Driver {
             Carrier carrier = Carrier.fromTag(token());
             return encode(Datatypes.canonicalScalarLexical(carrier, text()));
         }
+        switch (what) {
+            case "package": return packaged();
+            case "write": return encode(wire(Codec.serialize(node(), schema)));
+            case "read": return read();
+            case "is": return is();
+            case "member": return member();
+            default: break;
+        }
         if (what.equals("evaluate") || what.equals("near")) return evaluated();
         Package pkg = new Package(many(() -> new Subject(text(), statements())));
         return encode(CanonicalForm.serialize(pkg)) + " " + CanonicalForm.hash(pkg);
@@ -169,13 +263,14 @@ public final class Driver {
         try {
             return new Driver(line).result();
         } catch (RuntimeException | StackOverflowError e) {
-            boolean canonical = line.startsWith("lexical ") || line.startsWith("form ");
-            boolean refused = e.getClass() == (canonical ? IllegalArgumentException.class : ExpressionError.class);
+            boolean expression = line.startsWith("matches ") || line.startsWith("evaluate ") || line.startsWith("near ");
+            boolean refused = e.getClass() == (expression ? ExpressionError.class : IllegalArgumentException.class);
             return refused ? "!" : "?" + e.getClass().getSimpleName();
         }
     }
 
     public static void main(String[] args) throws Exception {
+        schema = CodecSchema.fromJson(Files.readString(Path.of(args[2]), StandardCharsets.UTF_8));
         List<String> outcomes = new ArrayList<>();
         for (String line : Files.readAllLines(Path.of(args[0]), StandardCharsets.UTF_8)) outcomes.add(outcome(line));
         Files.write(Path.of(args[1]), outcomes, StandardCharsets.UTF_8);
