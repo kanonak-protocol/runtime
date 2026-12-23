@@ -9,6 +9,7 @@ for library in ("kanonak-canonical", "kanonak-codec", "kanonak-expression"):
 import kanonak_canonical as canonical
 import kanonak_codec as codec
 import kanonak_expression as expression
+from bindings import bound
 
 
 def text(token):
@@ -220,6 +221,9 @@ def result(line):
         return encode("".join(reader.many(lambda: "1" if test(text(reader.token())) else "0")))
     if what == "lexical":
         return encode(canonical.canonical_scalar_lexical(canonical.Carrier(reader.token()), text(reader.token())))
+    if what == "bind":
+        parts = bound(reader.token(), text(reader.token()))
+        return "!" if parts is None else encode(" ".join(map(wire, parts)))
     if what in CODEC:
         return CODEC[what](reader)
     if what in ("evaluate", "near"):

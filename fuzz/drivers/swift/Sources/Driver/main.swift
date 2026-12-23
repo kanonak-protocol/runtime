@@ -161,6 +161,9 @@ func coded(_ what: Substring, _ reader: inout Reader) throws -> String? {
     case "is":
         let classUri = reader.string()
         return encode(try typeMatches(reader.node(), classUri: classUri, schema: schema) ? "1" : "0")
+    case "bind":
+        let field = String(reader.token())
+        return try bound(field, reader.string())
     case "member":
         guard let found = enumMember(reader.string(), schema: schema) else { return encode("-") }
         return encode(try wire([found.enumType, found.uri, found.member.label ?? NSNull()] as [Any]))

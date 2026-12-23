@@ -1,3 +1,5 @@
+mod bindings;
+
 use kanonak_canonical::{
     canonical_form, canonical_hash, canonical_scalar_lexical, carrier_of, CanonError, Carrier, Package, Statement,
     Subject, Value,
@@ -179,6 +181,10 @@ fn coded(what: &str, reader: &mut Reader, schema: &Json) -> Option<Result<String
             type_matches(&reader.node(), &class_uri, schema)
                 .map(|matches| encode(if matches { "1" } else { "0" }))
                 .map_err(Refused::from)
+        }
+        "bind" => {
+            let field = reader.token().to_owned();
+            bindings::bound(&field, &reader.text()).ok_or(Refused)
         }
         "member" => Ok(encode(&match enum_member(schema, &reader.text()) {
             Some(found) => wire(&json!([found.enum_type, found.uri, found.member["label"]])),
