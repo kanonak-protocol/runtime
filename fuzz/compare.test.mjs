@@ -82,6 +82,7 @@ test('a known issue explains only its own port and its own difference', () => {
     [bind('int', '4e3'), answers(held('4000', 4000), { java: '!' })],
     [bind('long', '4e3'), answers(held('4000', '4000'), { go: '!' })],
     [bind('int', '"4"'), answers(held('4', 4), { go: '!' })],
+    [bind('int', '5'), answers(held('5', 5), { go: '!' })],
     [packaged({ label: 'a', size: 5, count: [], $types: [PART.$type, null] }), answers(hashed('a'), { typescript: hashed('b') })],
   ];
   for (const [line, byPort] of cases) assert.equal(compared(line, byPort)[0].unexplained, true, line);
