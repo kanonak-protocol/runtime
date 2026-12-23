@@ -49,7 +49,9 @@ import hashlib
 import json
 import math
 import re as _re
-from typing import Any, Callable, Dict, FrozenSet, List, Literal, Mapping, NamedTuple, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Literal, Mapping, NamedTuple, NoReturn, Optional, Sequence, Tuple, Union
+
+from ._matcher import compile_pattern
 
 # The public API — what a 1.x release keeps compatible (runtime#29). Everything
 # else here is an implementation detail and may change in any release.
@@ -473,183 +475,15 @@ def _list_fold(typ: str, items: List[Value], node: ExprNode) -> Value:
 # Matches — the pinned RE2-compatible XSD-regex subset.
 # ---------------------------------------------------------------------------
 
-_ALLOWED_ESCAPES = set("dDwWsSbBnrtfv.*+?()[]{}|^$\\/")
-
-_FLAG_PREFIX = _re.compile(r"^\(\?([ims]+)\)")
-
-
 def validate_matches_pattern(pattern: str) -> None:
     """Check a WHOLE pattern against the pinned subset, flag prefix included.
 
-    Thin wrapper over :func:`_parse_matches_pattern` so this checker and the
+    It compiles the pattern, as :func:`matches` does, so this checker and the
     evaluator can never disagree about what is a valid pattern."""
-    _parse_matches_pattern(pattern)
-
-
-def _parse_matches_pattern(pattern: str) -> Tuple[str, str]:
-    """THE definition of a valid Matches pattern: the single place that decides
-    what the pinned subset accepts AND how a whole pattern decomposes into its
-    flag prefix and body. Every diagnostic quotes the WHOLE pattern the caller
-    passed, never the flag-stripped body."""
-
-    def fail(what: str) -> None:
-        raise ExpressionError(
-            f"Matches pattern is outside the pinned regex subset ({what}): {pattern}"
-        )
-
-    # Whole-pattern flag prefix - position 0 only, over i/m/s, EACH AT MOST
-    # ONCE. The repeat rule is the subset's, not the host engine's: the JS
-    # engine rejects (?ii) at compile time while the Go, Python and Rust
-    # engines accept it, so the subset decides rather than the host.
-    flags_str = ""
-    body = pattern
-    m = _FLAG_PREFIX.match(pattern)
-    if m:
-        flags_str = m.group(1)
-        if len(set(flags_str)) != len(flags_str):
-            fail(f"repeated flag in prefix (?{flags_str})")
-        body = pattern[m.end():]
-
-    in_class = False
-    i = 0
-    n = len(body)
-    while i < n:
-        c = body[i]
-        if c == "\\":
-            if i + 1 >= n:
-                fail("trailing backslash")
-            e = body[i + 1]
-            if e == "x":
-                rest = body[i + 2 : i + 4]
-                if len(rest) > 0 and rest[0] == "{":
-                    fail("\\x{…} escape")
-                if not _re.fullmatch(r"[0-9a-fA-F]{2}", rest or ""):
-                    fail("\\x escape must be \\xHH")
-                i += 4
-                continue
-            if e.isdigit():
-                fail(f"backreference or octal escape \\{e}")
-            if e in ("p", "P"):
-                fail(f"unicode property class \\{e}{{…}}")
-            if e == "k":
-                fail("named backreference \\k")
-            if e == "u":
-                fail("\\u escape")
-            if e == "-":
-                if not in_class:
-                    fail("\\- outside a character class")
-                i += 2
-                continue
-            if e in ("b", "B", "D", "W", "S") and in_class:
-                fail(f"\\{e} inside a character class")
-            if e not in _ALLOWED_ESCAPES:
-                fail(f"escape \\{e}")
-            i += 2
-            continue
-        if in_class:
-            if c == "]":
-                in_class = False
-            elif c == "&" and i + 1 < n and body[i + 1] == "&":
-                fail("character-class intersection &&")
-            elif c == "[" and i + 1 < n and body[i + 1] == ":":
-                fail("POSIX class [[:…:]]")
-            i += 1
-            continue
-        if c == "[":
-            in_class = True
-            i += 1
-            continue
-        if c == "(" and i + 1 < n and body[i + 1] == "?":
-            # Only (?: survives mid-pattern; the flag prefix splits off first.
-            if i + 2 >= n or body[i + 2] != ":":
-                after = body[i + 2] if i + 2 < n else ""
-                fail(f"group construct (?{after}")
-            i += 3
-            continue
-        if c == "{":
-            # A bare `{` must start a valid quantifier — engines disagree on
-            # the lenient literal reading, so the SCANNER enforces the rule
-            # uniformly (a literal brace is written \{).
-            if not _re.match(r"\{\d+(,\d*)?\}", body[i:]):
-                fail("bare '{' that is not a quantifier (write \\{)")
-            i += 1
-            continue
-        i += 1
-    if in_class:
-        fail("unterminated character class")
-    return flags_str, body
-
-
-# The ASCII word-boundary translations. Python's native \b follows \w, which
-# is Unicode here (re.ASCII would pin it — but re.ASCII ALSO disables Unicode
-# case folding under IGNORECASE, which the dialect pins ON), so \b/\B expand
-# to explicit lookarounds over the pinned ASCII word class. Host lookaround in
-# a port's COMPILED form is fine — the subset restriction is on what AUTHORS
-# write, not on how an engine implements the pinned semantics.
-_WORD = "[0-9A-Za-z_]"
-_B_BOUNDARY = f"(?:(?<={_WORD})(?!{_WORD})|(?<!{_WORD})(?={_WORD}))"
-_B_NON_BOUNDARY = f"(?:(?<={_WORD})(?={_WORD})|(?<!{_WORD})(?!{_WORD}))"
-
-_EXPANSION_OUT = {
-    "d": "[0-9]",
-    "D": "[^0-9]",
-    "w": "[0-9A-Za-z_]",
-    "W": "[^0-9A-Za-z_]",
-    "s": "[ \\t\\n\\r\\f\\x0B]",
-    "S": "[^ \\t\\n\\r\\f\\x0B]",
-    "b": _B_BOUNDARY,
-    "B": _B_NON_BOUNDARY,
-}
-_EXPANSION_IN = {
-    "d": "0-9",
-    "w": "0-9A-Za-z_",
-    "s": " \\t\\n\\r\\f\\x0B",
-}
-
-
-# A "]" first in a class is one of its characters to this engine, never its end.
-_CLASS_OPENING = _re.compile(r"\[\^?\]?")
-
-
-def _expand_shorthand_classes(body: str, multiline: bool) -> str:
-    """The pinned ASCII expansions — the dialect DEFINES the shorthands by
-    these, applied textually before compiling; ``\\b``/``\\B`` become the
-    explicit ASCII-boundary lookarounds above."""
-    out: List[str] = []
-    in_class = False
-    i = 0
-    n = len(body)
-    while i < n:
-        c = body[i]
-        if c == "\\":
-            e = body[i + 1]  # subset-validated: never a trailing backslash
-            table = _EXPANSION_IN if in_class else _EXPANSION_OUT
-            expansion = table.get(e)
-            out.append(expansion if expansion is not None else c + e)
-            i += 2
-            continue
-        if not in_class and c == "$" and not multiline:
-            out.append(r"\Z")  # Python's own $ also matches before a final line feed (runtime#118)
-            i += 1
-            continue
-        if not in_class and c == "[":
-            in_class = True
-            opening = _CLASS_OPENING.match(body, i).group()
-            out.append(opening)
-            i += len(opening)
-            continue
-        if in_class and c == "]":
-            in_class = False
-        out.append(c)
-        i += 1
-    return "".join(out)
+    compile_matches(pattern)
 
 
 def _matches_pattern(text: str, pattern: str) -> bool:
-    """fn:matches semantics: UNANCHORED. ``.`` counts code points and matches
-    everything but ``\\n`` (both native here); case folding under ``i`` is
-    Unicode simple folding (native — which is why ``re.ASCII`` must NOT be
-    passed; the ASCII pins ride the textual expansions instead)."""
     return compile_matches(pattern)(text)
 
 
@@ -661,19 +495,11 @@ def compile_matches(pattern: str) -> Callable[[str], bool]:
     :class:`ExpressionError`, so a pattern outside the pinned subset fails
     here, never later at a test. The test holds no state between calls, and is
     safe to call from several threads at once."""
-    flags_str, body = _parse_matches_pattern(pattern)
-    flags = 0
-    if "i" in flags_str:
-        flags |= _re.IGNORECASE
-    if "m" in flags_str:
-        flags |= _re.MULTILINE
-    if "s" in flags_str:
-        flags |= _re.DOTALL
-    try:
-        compiled = _re.compile(_expand_shorthand_classes(body, "m" in flags_str), flags)
-    except _re.error as exc:
-        raise ExpressionError(f"Matches pattern does not compile: {pattern}") from exc
-    return lambda input: compiled.search(input) is not None
+
+    def refuse(what: str) -> NoReturn:
+        raise ExpressionError(f"Matches pattern is outside the pinned regex subset ({what}): {pattern}")
+
+    return compile_pattern(pattern, refuse)
 
 
 def matches(input: str, pattern: str) -> bool:

@@ -43,6 +43,9 @@
 //! allocation in the evaluation hot path. [`evaluates`] answers from those same
 //! tables, so it cannot drift from what the fold dispatches.
 
+mod folding;
+mod matcher;
+
 use serde_json::Value as Json;
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -620,8 +623,8 @@ fn is_kind_predicate(typ: &str) -> bool {
 /// LOUD error, the same discipline as Round/Modulo; WIDENING the subset later
 /// (an error becoming a defined result) is additive within v2.
 ///
-/// Checks the WHOLE pattern, flag prefix included, through the same parser
-/// [`matches()`] and the `tx.Matches` fold use — so this pre-flight and the
+/// Checks the WHOLE pattern, flag prefix included, by compiling it as
+/// [`matches()`] and the `tx.Matches` fold do — so this pre-flight and the
 /// evaluator can never disagree about what is a valid pattern.
 ///
 /// COUNTING UNIT — pinned: `.` and quantifiers count Unicode CODE POINTS, in
@@ -648,212 +651,9 @@ fn is_kind_predicate(typ: &str) -> bool {
 /// must be escaped — engines disagree on the lenient reading, so the subset
 /// requires the explicit form).
 pub fn validate_matches_pattern(pattern: &str) -> Result<(), ExpressionError> {
-    parse_matches_pattern(pattern).map(|_| ())
+    MatchesPattern::new(pattern).map(|_| ())
 }
 
-/// THE definition of a valid `Matches` pattern: the single place that decides
-/// what the pinned subset accepts AND how a whole pattern decomposes into its
-/// flag prefix and body. Every diagnostic quotes the WHOLE pattern the caller
-/// passed, never the flag-stripped body.
-fn parse_matches_pattern(pattern: &str) -> Result<(String, &str), ExpressionError> {
-    let fail = |what: &str| -> Result<(String, &str), ExpressionError> {
-        err(format!(
-            "Matches pattern is outside the pinned regex subset ({what}): {pattern}"
-        ))
-    };
-
-    // Whole-pattern flag prefix - position 0 only, over i/m/s, EACH AT MOST
-    // ONCE. The repeat rule is the subset's, not the host engine's: the JS
-    // engine rejects (?ii) at compile time while the Go, Python and Rust
-    // engines accept it, so the subset decides rather than the host.
-    let mut flags = String::new();
-    let mut body = pattern;
-    let bytes = pattern.as_bytes();
-    if bytes.len() >= 4 && bytes[0] == b'(' && bytes[1] == b'?' {
-        let mut j = 2;
-        while j < bytes.len() && matches!(bytes[j], b'i' | b'm' | b's') {
-            j += 1;
-        }
-        if j > 2 && j < bytes.len() && bytes[j] == b')' {
-            flags = pattern[2..j].to_string();
-            let mut seen: Vec<char> = Vec::new();
-            for f in flags.chars() {
-                if seen.contains(&f) {
-                    return fail(&format!("repeated flag in prefix (?{flags})"));
-                }
-                seen.push(f);
-            }
-            body = &pattern[j + 1..];
-        }
-    }
-    const ALLOWED: &[char] = &[
-        'd', 'D', 'w', 'W', 's', 'S', 'b', 'B', 'n', 'r', 't', 'f', 'v', '.', '*', '+', '?', '(',
-        ')', '[', ']', '{', '}', '|', '^', '$', '\\', '/',
-    ];
-    let chars: Vec<char> = body.chars().collect();
-    let mut in_class = false;
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\\' {
-            let e = match chars.get(i + 1) {
-                Some(e) => *e,
-                None => return fail("trailing backslash"),
-            };
-            if e == 'x' {
-                let h1 = chars.get(i + 2).copied().unwrap_or('!');
-                let h2 = chars.get(i + 3).copied().unwrap_or('!');
-                if h1 == '{' {
-                    return fail("\\x{…} escape");
-                }
-                if !h1.is_ascii_hexdigit() || !h2.is_ascii_hexdigit() {
-                    return fail("\\x escape must be \\xHH");
-                }
-                i += 4;
-                continue;
-            }
-            if e.is_ascii_digit() {
-                return fail(&format!("backreference or octal escape \\{e}"));
-            }
-            if e == 'p' || e == 'P' {
-                return fail(&format!("unicode property class \\{e}{{…}}"));
-            }
-            if e == 'k' {
-                return fail("named backreference \\k");
-            }
-            if e == 'u' {
-                return fail("\\u escape");
-            }
-            if e == '-' {
-                if !in_class {
-                    return fail("\\- outside a character class");
-                }
-                i += 2;
-                continue;
-            }
-            if (e == 'b' || e == 'B' || e == 'D' || e == 'W' || e == 'S') && in_class {
-                return fail(&format!("\\{e} inside a character class"));
-            }
-            if !ALLOWED.contains(&e) {
-                return fail(&format!("escape \\{e}"));
-            }
-            i += 2;
-            continue;
-        }
-        if in_class {
-            if c == ']' {
-                in_class = false;
-            } else if c == '&' && chars.get(i + 1) == Some(&'&') {
-                return fail("character-class intersection &&");
-            } else if c == '[' && chars.get(i + 1) == Some(&':') {
-                return fail("POSIX class [[:…:]]");
-            }
-            i += 1;
-            continue;
-        }
-        if c == '[' {
-            in_class = true;
-            i += 1;
-            continue;
-        }
-        if c == '(' && chars.get(i + 1) == Some(&'?') {
-            // Only (?: survives mid-pattern; the flag prefix is split off
-            // before this scanner runs.
-            if chars.get(i + 2) != Some(&':') {
-                let after = chars.get(i + 2).map(|c| c.to_string()).unwrap_or_default();
-                return fail(&format!("group construct (?{after}"));
-            }
-            i += 3;
-            continue;
-        }
-        if c == '{' {
-            // A bare `{` must start a valid quantifier — the SCANNER enforces
-            // this uniformly (a literal brace is written \{); engines disagree
-            // on the lenient literal reading.
-            let mut j = i + 1;
-            let digits = |k: &mut usize| {
-                let start = *k;
-                while *k < chars.len() && chars[*k].is_ascii_digit() {
-                    *k += 1;
-                }
-                *k > start
-            };
-            let mut ok = digits(&mut j);
-            if ok && chars.get(j) == Some(&',') {
-                j += 1;
-                while j < chars.len() && chars[j].is_ascii_digit() {
-                    j += 1;
-                }
-            }
-            ok = ok && chars.get(j) == Some(&'}');
-            if !ok {
-                return fail("bare '{' that is not a quantifier (write \\{)");
-            }
-        }
-        i += 1;
-    }
-    if in_class {
-        return fail("unterminated character class");
-    }
-    Ok((flags, body))
-}
-
-/// Apply the pinned ASCII expansions of the shorthand classes (the dialect
-/// DEFINES `\d` `\w` `\s` by these), and rewrite `\b`/`\B` to the ASCII word
-/// boundary this engine expresses as `(?-u:\b)` — its native `\b` is Unicode.
-fn expand_shorthand_classes(body: &str) -> String {
-    let chars: Vec<char> = body.chars().collect();
-    let mut out = String::with_capacity(body.len() + 16);
-    let mut in_class = false;
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\\' {
-            let e = chars[i + 1]; // subset-validated: never a trailing backslash
-            let expansion: Option<&str> = if in_class {
-                match e {
-                    'd' => Some("0-9"),
-                    'w' => Some("0-9A-Za-z_"),
-                    's' => Some(" \\t\\n\\r\\f\\x0B"),
-                    _ => None,
-                }
-            } else {
-                match e {
-                    'd' => Some("[0-9]"),
-                    'D' => Some("[^0-9]"),
-                    'w' => Some("[0-9A-Za-z_]"),
-                    'W' => Some("[^0-9A-Za-z_]"),
-                    's' => Some("[ \\t\\n\\r\\f\\x0B]"),
-                    'S' => Some("[^ \\t\\n\\r\\f\\x0B]"),
-                    'b' => Some("(?-u:\\b)"),
-                    'B' => Some("(?-u:\\B)"),
-                    _ => None,
-                }
-            };
-            match expansion {
-                Some(x) => out.push_str(x),
-                None => {
-                    out.push('\\');
-                    out.push(e);
-                }
-            }
-            i += 2;
-            continue;
-        }
-        if !in_class && c == '[' {
-            in_class = true;
-        } else if in_class && c == ']' {
-            in_class = false;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
-
-/// Compile + test under fn:matches semantics: UNANCHORED. `.` and quantifiers
-/// count code points (this engine's native model); flags translate via
-/// RegexBuilder.
 fn matches_pattern(input: &str, pattern: &str) -> Result<bool, ExpressionError> {
     Ok(MatchesPattern::new(pattern)?.is_match(input))
 }
@@ -866,24 +666,19 @@ fn matches_pattern(input: &str, pattern: &str) -> Result<bool, ExpressionError> 
 /// state between calls, and one compiled pattern may be shared across threads.
 #[derive(Debug, Clone)]
 pub struct MatchesPattern {
-    re: regex::Regex,
+    matcher: matcher::Matcher,
 }
 
 impl MatchesPattern {
     pub fn new(pattern: &str) -> Result<MatchesPattern, ExpressionError> {
-        let (flags, body) = parse_matches_pattern(pattern)?;
-        let expanded = expand_shorthand_classes(body);
-        let re = regex::RegexBuilder::new(&expanded)
-            .case_insensitive(flags.contains('i'))
-            .multi_line(flags.contains('m'))
-            .dot_matches_new_line(flags.contains('s'))
-            .build()
-            .map_err(|_| ExpressionError(format!("Matches pattern does not compile: {pattern}")))?;
-        Ok(MatchesPattern { re })
+        let matcher = matcher::Matcher::new(pattern).map_err(|what| {
+            ExpressionError(format!("Matches pattern is outside the pinned regex subset ({what}): {pattern}"))
+        })?;
+        Ok(MatchesPattern { matcher })
     }
 
     pub fn is_match(&self, input: &str) -> bool {
-        self.re.is_match(input)
+        self.matcher.is_match(input)
     }
 }
 

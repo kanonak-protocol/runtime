@@ -1,5 +1,6 @@
 import Foundation
 import KanonakCanonical
+import KanonakExpression
 
 func text(_ token: Substring) -> String {
     let digits = Array(token.utf8.dropFirst())
@@ -55,7 +56,12 @@ struct Reader {
 
 func result(_ line: Substring) throws -> String {
     var reader = Reader(tokens: line.split(separator: " ")[...])
-    if reader.token() == "lexical" {
+    let what = reader.token()
+    if what == "matches" {
+        let test = try compileMatches(text(reader.token()))
+        return encode(reader.many { test(text($0.token())) ? "1" : "0" }.joined())
+    }
+    if what == "lexical" {
         let carrier = Carrier(rawValue: String(reader.token()))!
         return encode(try canonicalScalarLexical(carrier, text(reader.token())))
     }
@@ -70,6 +76,8 @@ func outcome(_ line: Substring) -> String {
     do {
         return try result(line)
     } catch is CanonicalError {
+        return "!"
+    } catch is ExpressionError {
         return "!"
     } catch {
         return "?\(type(of: error))"

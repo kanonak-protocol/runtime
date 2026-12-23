@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { canonicalForm, canonicalHash } from '../../../kanonak-canonical/typescript/dist/CanonicalForm.js';
 import { canonicalScalarLexical } from '../../../kanonak-canonical/typescript/dist/Datatypes.js';
+import { compileMatches, ExpressionError } from '../../../kanonak-expression/typescript/dist/index.js';
 
 const text = (token) => Buffer.from(token.slice(1), 'hex').toString('utf8');
 const encode = (value) => '=' + Buffer.from(value, 'utf8').toString('hex');
@@ -27,7 +28,12 @@ class Reader {
 
 function result(line) {
   const reader = new Reader(line.split(' '));
-  if (reader.token() === 'lexical') return encode(canonicalScalarLexical(reader.token(), text(reader.token())));
+  const what = reader.token();
+  if (what === 'lexical') return encode(canonicalScalarLexical(reader.token(), text(reader.token())));
+  if (what === 'matches') {
+    const test = compileMatches(text(reader.token()));
+    return encode(reader.many(() => (test(text(reader.token())) ? '1' : '0')).join(''));
+  }
   const input = { subjects: reader.many(() => ({ uri: text(reader.token()), statements: reader.statements() })) };
   return `${encode(canonicalForm(input))} ${canonicalHash(input)}`;
 }
@@ -37,7 +43,7 @@ const lines = readFileSync(input, 'utf8').trimEnd().split('\n').map((line) => {
   try {
     return result(line);
   } catch (error) {
-    return error.constructor === Error ? '!' : `?${error.constructor.name}`;
+    return error.constructor === Error || error instanceof ExpressionError ? '!' : `?${error.constructor.name}`;
   }
 });
 writeFileSync(output, lines.join('\n') + '\n');

@@ -478,196 +478,14 @@ private func kindPredicate(_ typ: String, _ v: EvalValue) -> Double? {
 
 // MARK: - Matches: the pinned RE2-compatible XSD-regex subset
 
-private let allowedEscapes = Set("dDwWsSbBnrtfv.*+?()[]{}|^$\\/")
-
-// The ASCII word-boundary lookarounds — ICU's native \b is Unicode.
-private let wordClass = "[0-9A-Za-z_]"
-private let bBoundary = "(?:(?<=\(wordClass))(?!\(wordClass))|(?<!\(wordClass))(?=\(wordClass)))"
-private let bNonBoundary = "(?:(?<=\(wordClass))(?=\(wordClass))|(?<!\(wordClass))(?!\(wordClass)))"
-
-private func isHex(_ c: Character) -> Bool {
-    c.isHexDigit && c.isASCII
-}
-
-private func quantifierAt(_ chars: [Character], _ start: Int) -> Bool {
-    var j = start + 1
-    var sawDigit = false
-    while j < chars.count, chars[j].isNumber { j += 1; sawDigit = true }
-    guard sawDigit else { return false }
-    if j < chars.count, chars[j] == "," {
-        j += 1
-        while j < chars.count, chars[j].isNumber { j += 1 }
-    }
-    return j < chars.count && chars[j] == "}"
-}
-
-/// Check a WHOLE pattern against the pinned subset, flag prefix included. Thin
-/// wrapper over `parseMatchesPattern` so this checker and the evaluator can
+/// Check a WHOLE pattern against the pinned subset, flag prefix included. It
+/// compiles the pattern, as the evaluator does, so this checker and it can
 /// never disagree about what is a valid pattern. Throws `ExpressionError` for a
 /// pattern outside the subset — a host pre-flights an authored pattern with it.
 public func validateMatchesPattern(_ pattern: String) throws {
-    _ = try parseMatchesPattern(pattern)
+    _ = try compileMatches(pattern)
 }
 
-/// THE definition of a valid `Matches` pattern: the single place that decides
-/// what the pinned subset accepts AND how a whole pattern decomposes into its
-/// flag prefix and body. Every diagnostic quotes the WHOLE pattern the caller
-/// passed, never the flag-stripped body.
-private func parseMatchesPattern(_ pattern: String) throws -> (flags: String, body: String) {
-    func fail(_ what: String) throws -> Never {
-        throw ExpressionError("Matches pattern is outside the pinned regex subset (\(what)): \(pattern)")
-    }
-
-    // Whole-pattern flag prefix - position 0 only, over i/m/s, EACH AT MOST
-    // ONCE. The repeat rule is the subset's, not the host engine's: the JS
-    // engine rejects (?ii) at compile time while the Go, Python and Rust
-    // engines accept it, so the subset decides rather than the host.
-    var flags = ""
-    var body = pattern
-    let whole = Array(pattern)
-    if whole.count >= 4, whole[0] == "(", whole[1] == "?" {
-        var j = 2
-        while j < whole.count, whole[j] == "i" || whole[j] == "m" || whole[j] == "s" { j += 1 }
-        if j > 2, j < whole.count, whole[j] == ")" {
-            flags = String(whole[2..<j])
-            var seen = Set<Character>()
-            for f in flags {
-                if !seen.insert(f).inserted {
-                    try fail("repeated flag in prefix (?\(flags))")
-                }
-            }
-            body = String(whole[(j + 1)...])
-        }
-    }
-
-    let chars = Array(body)
-    var inClass = false
-    var i = 0
-    while i < chars.count {
-        let c = chars[i]
-        if c == "\\" {
-            guard i + 1 < chars.count else { try fail("trailing backslash") }
-            let e = chars[i + 1]
-            if e == "x" {
-                if i + 2 < chars.count, chars[i + 2] == "{" { try fail("\\x{…} escape") }
-                guard i + 3 < chars.count, isHex(chars[i + 2]), isHex(chars[i + 3]) else {
-                    try fail("\\x escape must be \\xHH")
-                }
-                i += 4
-                continue
-            }
-            if e.isNumber { try fail("backreference or octal escape \\\(e)") }
-            if e == "p" || e == "P" { try fail("unicode property class \\\(e){…}") }
-            if e == "k" { try fail("named backreference \\k") }
-            if e == "u" { try fail("\\u escape") }
-            if e == "-" {
-                if !inClass { try fail("\\- outside a character class") }
-                i += 2
-                continue
-            }
-            if (e == "b" || e == "B" || e == "D" || e == "W" || e == "S") && inClass {
-                try fail("\\\(e) inside a character class")
-            }
-            if !allowedEscapes.contains(e) { try fail("escape \\\(e)") }
-            i += 2
-            continue
-        }
-        if inClass {
-            if c == "]" { inClass = false }
-            else if c == "&", i + 1 < chars.count, chars[i + 1] == "&" { try fail("character-class intersection &&") }
-            else if c == "[", i + 1 < chars.count, chars[i + 1] == ":" { try fail("POSIX class [[:…:]]") }
-            i += 1
-            continue
-        }
-        if c == "[" { inClass = true; i += 1; continue }
-        if c == "(", i + 1 < chars.count, chars[i + 1] == "?" {
-            // Only (?: survives mid-pattern; the flag prefix splits off first.
-            guard i + 2 < chars.count, chars[i + 2] == ":" else { try fail("group construct (?") }
-            i += 3
-            continue
-        }
-        if c == "{" {
-            // A bare `{` must start a valid quantifier — the SCANNER enforces
-            // this uniformly (a literal brace is written \{).
-            if !quantifierAt(chars, i) { try fail("bare '{' that is not a quantifier (write \\{)") }
-        }
-        i += 1
-    }
-    if inClass { try fail("unterminated character class") }
-    return (flags, body)
-}
-
-/// The pinned ASCII expansions plus THIS engine's owed translations:
-/// `\v` → `\x0B` (ICU's \v is a class), non-dotAll `.` → `[^\n]` (ICU excludes
-/// more line terminators than the pin), and `\b`/`\B` → the explicit
-/// ASCII-boundary lookarounds (ICU's \b is Unicode).
-private func expandShorthandClasses(_ body: String, dotAll: Bool, multiline: Bool) -> String {
-    let chars = Array(body)
-    var out = ""
-    out.reserveCapacity(body.count + 32)
-    var inClass = false
-    var i = 0
-    while i < chars.count {
-        let c = chars[i]
-        if c == "\\" {
-            let e = chars[i + 1] // subset-validated: never a trailing backslash
-            var expansion: String?
-            if inClass {
-                switch e {
-                case "d": expansion = "0-9"
-                case "w": expansion = "0-9A-Za-z_"
-                case "s": expansion = " \\t\\n\\r\\f\\x0B"
-                case "v": expansion = "\\x0B"
-                default: expansion = nil
-                }
-            } else {
-                switch e {
-                case "d": expansion = "[0-9]"
-                case "D": expansion = "[^0-9]"
-                case "w": expansion = "[0-9A-Za-z_]"
-                case "W": expansion = "[^0-9A-Za-z_]"
-                case "s": expansion = "[ \\t\\n\\r\\f\\x0B]"
-                case "S": expansion = "[^ \\t\\n\\r\\f\\x0B]"
-                case "b": expansion = bBoundary
-                case "B": expansion = bNonBoundary
-                case "v": expansion = "\\x0B"
-                default: expansion = nil
-                }
-            }
-            if let x = expansion { out += x } else { out.append(c); out.append(e) }
-            i += 2
-            continue
-        }
-        if !inClass && c == "." && !dotAll {
-            out += "[^\\n]"
-            i += 1
-            continue
-        }
-        if !inClass && c == "$" && !multiline {
-            out += "\\z" // ICU's own $ also matches before a final line break (runtime#118)
-            i += 1
-            continue
-        }
-        if !inClass && c == "[" {
-            inClass = true
-            out.append(c)
-            i += 1
-            // A ] first in a class is one of its characters to this engine, never its end.
-            for first: Character in ["^", "]"] where i < chars.count && chars[i] == first {
-                out.append(first)
-                i += 1
-            }
-            continue
-        }
-        if inClass && c == "]" { inClass = false }
-        out.append(c)
-        i += 1
-    }
-    return out
-}
-
-/// fn:matches semantics: UNANCHORED. ICU counts code points natively; `(?i)`
-/// is ICU's Unicode case folding, matching the pin.
 private func matchesPattern(_ input: String, _ pattern: String) throws -> Bool {
     try compileMatches(pattern)(input)
 }
@@ -679,22 +497,10 @@ private func matchesPattern(_ input: String, _ pattern: String) throws -> Bool {
 /// test holds no state between calls, and may be called from several threads
 /// at once.
 public func compileMatches(_ pattern: String) throws -> (String) -> Bool {
-    let (flags, body) = try parseMatchesPattern(pattern)
-    let dotAll = flags.contains("s")
-    var options: NSRegularExpression.Options = []
-    if flags.contains("i") { options.insert(.caseInsensitive) }
-    if flags.contains("m") { options.insert(.anchorsMatchLines) }
-    if dotAll { options.insert(.dotMatchesLineSeparators) }
-    let expanded = expandShorthandClasses(body, dotAll: dotAll, multiline: flags.contains("m"))
-    let re: NSRegularExpression
-    do {
-        re = try NSRegularExpression(pattern: expanded, options: options)
-    } catch {
-        throw ExpressionError("Matches pattern does not compile: \(pattern)")
+    let matcher = try Matcher(pattern) { what in
+        ExpressionError("Matches pattern is outside the pinned regex subset (\(what)): \(pattern)")
     }
-    return { input in
-        re.firstMatch(in: input, options: [], range: NSRange(input.startIndex..., in: input)) != nil
-    }
+    return matcher.matches
 }
 
 /// Test `input` against `pattern` exactly as `tx.Matches` evaluates it: the

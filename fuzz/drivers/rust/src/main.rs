@@ -2,6 +2,7 @@ use kanonak_canonical::{
     canonical_form, canonical_hash, canonical_scalar_lexical, carrier_of, CanonError, Carrier, Package, Statement,
     Subject, Value,
 };
+use kanonak_expression::{ExpressionError, MatchesPattern};
 use std::panic::catch_unwind;
 
 fn text(token: &str) -> String {
@@ -60,11 +61,33 @@ impl Reader<'_> {
     }
 }
 
-fn result(line: &str) -> Result<String, CanonError> {
+struct Refused;
+
+impl From<CanonError> for Refused {
+    fn from(_: CanonError) -> Self {
+        Refused
+    }
+}
+
+impl From<ExpressionError> for Refused {
+    fn from(_: ExpressionError) -> Self {
+        Refused
+    }
+}
+
+fn result(line: &str) -> Result<String, Refused> {
     let mut reader = Reader { tokens: line.split(' ') };
-    if reader.token() == "lexical" {
-        let carrier = Carrier::from_tag(reader.token()).unwrap();
-        return Ok(encode(&canonical_scalar_lexical(carrier, &text(reader.token()))?));
+    match reader.token() {
+        "lexical" => {
+            let carrier = Carrier::from_tag(reader.token()).unwrap();
+            return Ok(encode(&canonical_scalar_lexical(carrier, &text(reader.token()))?));
+        }
+        "matches" => {
+            let pattern = MatchesPattern::new(&text(reader.token()))?;
+            let answers = reader.many(|r| if pattern.is_match(&text(r.token())) { "1" } else { "0" });
+            return Ok(encode(&answers.concat()));
+        }
+        _ => {}
     }
     let subjects = reader.many(|r| Subject { uri: text(r.token()), statements: r.statements() });
     let package = Package { subjects };
