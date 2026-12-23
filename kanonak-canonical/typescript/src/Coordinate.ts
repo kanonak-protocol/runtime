@@ -51,15 +51,17 @@ export interface PackageCoordinate {
 /** Exactly `0` or a digit run with no leading zero — one version part. */
 const VERSION_PART = /^(0|[1-9]\d*)$/;
 
-/** `major.minor.patch`, each part a VERSION_PART, or undefined. */
+/** `major.minor.patch`, each part a VERSION_PART that a number holds exactly, or undefined. */
 function parseVersion(text: string): CoordinateVersion | undefined {
   const parts = text.split('.');
   if (parts.length !== 3 || !parts.every((p) => VERSION_PART.test(p))) return undefined;
-  return { major: Number(parts[0]), minor: Number(parts[1]), patch: Number(parts[2]) };
+  const [major, minor, patch] = parts.map(Number);
+  if (![major, minor, patch].every(Number.isSafeInteger)) return undefined;
+  return { major, minor, patch };
 }
 
 function versionReason(text: string): string {
-  return `version '${text}' is not exactly major.minor.patch (digits, no leading zeros)`;
+  return `version '${text}' is not exactly major.minor.patch (digits, no leading zeros, none above ${Number.MAX_SAFE_INTEGER})`;
 }
 
 function invalid(uri: string, reason: string): Error {

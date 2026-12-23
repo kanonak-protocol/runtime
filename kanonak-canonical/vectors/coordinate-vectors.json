@@ -244,6 +244,16 @@
       "id": "mark-after-fragment-sign",
       "input": "example.org/pkg/Name#\u0301part",
       "expectError": true
+    },
+    {
+      "id": "largest-number-every-language-reads",
+      "input": "example.org/pkg@2147483647.0.2147483647/Name",
+      "expected": {
+        "publisher": "example.org",
+        "package": "pkg",
+        "name": "Name",
+        "version": { "major": 2147483647, "minor": 0, "patch": 2147483647 }
+      }
     }
   ],
   "packageParseVectors": [
@@ -444,6 +454,15 @@
       "id": "mark-after-at",
       "input": "example.org/pkg@\u03011.0.0",
       "expectError": true
+    },
+    {
+      "id": "largest-number-every-language-reads",
+      "input": "example.org/pkg@2147483647.0.2147483647",
+      "expected": {
+        "publisher": "example.org",
+        "package": "pkg",
+        "version": { "major": 2147483647, "minor": 0, "patch": 2147483647 }
+      }
     }
   ],
   "lenientKeyVectors": [

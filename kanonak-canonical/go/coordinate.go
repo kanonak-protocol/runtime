@@ -27,6 +27,7 @@ package canonical
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -56,21 +57,24 @@ type PackageCoordinate struct {
 // Exactly 0 or a digit run with no leading zero — one version part.
 var versionPartRe = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
 
-// parseVersion reads major.minor.patch, each part matching versionPartRe.
+// parseVersion reads major.minor.patch, each part matching versionPartRe and no larger than an int.
 func parseVersion(text string) (CoordinateVersion, bool) {
 	parts := strings.Split(text, ".")
 	if len(parts) != 3 || !versionPartRe.MatchString(parts[0]) ||
 		!versionPartRe.MatchString(parts[1]) || !versionPartRe.MatchString(parts[2]) {
 		return CoordinateVersion{}, false
 	}
-	major, _ := strconv.Atoi(parts[0])
-	minor, _ := strconv.Atoi(parts[1])
-	patch, _ := strconv.Atoi(parts[2])
+	major, majorErr := strconv.Atoi(parts[0])
+	minor, minorErr := strconv.Atoi(parts[1])
+	patch, patchErr := strconv.Atoi(parts[2])
+	if majorErr != nil || minorErr != nil || patchErr != nil {
+		return CoordinateVersion{}, false
+	}
 	return CoordinateVersion{Major: major, Minor: minor, Patch: patch}, true
 }
 
 func versionReason(text string) string {
-	return fmt.Sprintf("version %q is not exactly major.minor.patch (digits, no leading zeros)", text)
+	return fmt.Sprintf("version %q is not exactly major.minor.patch (digits, no leading zeros, none above %d)", text, math.MaxInt)
 }
 
 func invalidCoordinate(uri, reason string) error {
