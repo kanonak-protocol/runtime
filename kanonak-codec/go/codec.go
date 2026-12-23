@@ -12,7 +12,11 @@
 package codec
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math/big"
+	"strconv"
 	"strings"
 
 	canonical "github.com/kanonak-protocol/runtime/kanonak-canonical/go"
@@ -234,26 +238,53 @@ type PackageContext struct {
 	Label       *string `json:"label,omitempty"`
 }
 
-// lexical returns the raw lexical token of a scalar — the input the canonical
-// form normalizes. bool -> "true"/"false", string -> as-is, json.Number ->
-// its original token, *big.Int or a Go integer -> its digits, as Deserialize
-// gives them. Anything else fails loudly.
-func lexical(value interface{}) (string, error) {
-	switch v := value.(type) {
+// lexical is the text a scalar is hashed as. A string is its own text, and a double or
+// float the token its carrier reads. Any other number is hashed by its value,
+// where its datatype is an integer, a decimal, or one this library doesn't
+// know, so every language hashes 5.0 as 5. A datatype known to hold no
+// number refuses one, and every datatype refuses what isn't a scalar, rather
+// than hash a language's own way of writing it (runtime#136, runtime#102).
+func lexical(prop Prop, raw interface{}) (string, error) {
+	var number string
+	switch v := raw.(type) {
 	case bool:
-		if v {
-			return "true", nil
-		}
-		return "false", nil
+		return strconv.FormatBool(v), nil
 	case string:
 		return v, nil
-	case interface{ String() string }: // json.Number, *big.Int
-		return v.String(), nil
+	case json.Number:
+		number = v.String()
+	case *big.Int:
+		if v == nil {
+			return "", notAScalar(prop, raw)
+		}
+		number = v.String()
+	default:
+		if n, ok := goInteger(raw); ok {
+			number = n.String()
+		} else if text, ok := raw.(fmt.Stringer); ok {
+			return text.String(), nil
+		} else {
+			return "", notAScalar(prop, raw)
+		}
 	}
-	if n, ok := goInteger(value); ok {
-		return n.String(), nil
+	carrier, known := canonical.CarrierOf(prop.Datatype)
+	switch {
+	case carrier == canonical.CarrierDouble || carrier == canonical.CarrierFloat:
+		return number, nil
+	case known && carrier != canonical.CarrierInteger && carrier != canonical.CarrierDecimal:
+		return "", fmt.Errorf("codec: %s: %s holds no number, got %s; pass its text [number-in-text]",
+			prop.Predicate, prop.Datatype, number)
 	}
-	return "", fmt.Errorf("codec: unsupported scalar lexical %T (%v)", value, value)
+	digits, ok := plainDigits(number)
+	if !ok || (!known && digits != doubleDigits(number)) {
+		return "", fmt.Errorf("codec: %s: a double doesn't hold %s; pass its text [unsafe-number]", prop.Predicate, number)
+	}
+	return digits, nil
+}
+
+func notAScalar(prop Prop, raw interface{}) error {
+	return fmt.Errorf("codec: %s: a value of %s is a string, a number or a boolean, got %T [not-a-scalar]",
+		prop.Predicate, prop.Datatype, raw)
 }
 
 // value builds a canonical Value for a single (non-list) raw field value.
@@ -264,18 +295,18 @@ func value(prop Prop, raw interface{}, schema CodecSchema) (canonical.Value, err
 		if !ok {
 			return nil, fmt.Errorf(
 				"codec: object property %s expects a reference ({\"$ref\": ...}) or an "+
-					"embedded node (a map), got %T", prop.Predicate, raw)
+					"embedded node (a map), got %T [not-a-node]", prop.Predicate, raw)
 		}
 		if ref, has := m["$ref"]; has {
 			uri, isStr := ref.(string)
 			if !isStr {
-				return nil, fmt.Errorf("codec: object $ref must be a string, got %T", ref)
+				return nil, fmt.Errorf("codec: %s: $ref must be a string, got %T [not-a-scalar]", prop.Predicate, ref)
 			}
 			return canonical.Ref{URI: uri}, nil
 		}
 		return embeddedValue(prop, m, schema)
 	}
-	lex, err := lexical(raw)
+	lex, err := lexical(prop, raw)
 	if err != nil {
 		return nil, err
 	}
@@ -302,12 +333,12 @@ func embeddedValue(prop Prop, m map[string]interface{}, schema CodecSchema) (can
 	if err != nil {
 		return nil, err
 	}
-	explicitType, _ := m["$type"].(string)
-	clsURI := explicitType
-	if clsURI == "" {
-		clsURI = prop.Range
+	explicitType, isExplicit := m["$type"].(string)
+	clsURI := prop.Range
+	if isExplicit {
+		clsURI = explicitType
 	}
-	if clsURI == "" {
+	if !isExplicit && clsURI == "" {
 		return nil, fmt.Errorf(
 			"codec: cannot map embedded value under %s: it carries no $type and the "+
 				"property declares no range", prop.Predicate)
@@ -330,7 +361,7 @@ func embeddedValue(prop Prop, m map[string]interface{}, schema CodecSchema) (can
 				Value:     canonical.Ref{URI: member},
 			})
 		}
-	} else if explicitType != "" {
+	} else if isExplicit {
 		stmts = append(stmts, canonical.Statement{
 			Predicate: schema.TypePredicate,
 			Value:     canonical.Ref{URI: explicitType},
@@ -706,14 +737,18 @@ func TypeMatches(node map[string]interface{}, classURI string, schema CodecSchem
 		members = raw
 	case []interface{}:
 		for _, m := range raw {
-			if s, isStr := m.(string); isStr {
-				members = append(members, s)
+			s, isStr := m.(string)
+			if !isStr {
+				return false, errors.New("codec: TypeMatches: $types must be a list of type URIs")
 			}
+			members = append(members, s)
 		}
-	default:
+	case nil:
 		if primary, _ := node["$type"].(string); primary != "" {
 			members = []string{primary}
 		}
+	default:
+		return false, errors.New("codec: TypeMatches: $types must be a list of type URIs")
 	}
 	return typeMatchesMembers(members, classURI, schema)
 }

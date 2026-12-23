@@ -14,8 +14,8 @@
 //! distinct from `kanonak_canonical::Value` (the canonical-input value enum).
 
 use kanonak_canonical::{
-    canonical_decimal, canonical_form as canonical_form_pkg, canonical_hash as canonical_hash_pkg,
-    canonical_integer, carrier_of, is_readable_by, lenient_versionless_key, parse_coordinate,
+    canonical_decimal, canonical_double, canonical_form as canonical_form_pkg, canonical_hash as canonical_hash_pkg,
+    canonical_integer, carrier_of, is_readable_by, lenient_versionless_key, parse_coordinate, Carrier,
     versionless_key, CanonError, CoordinateVersion, Package, Statement, Subject, Value,
 };
 use serde_json::{Map, Value as Json};
@@ -79,22 +79,91 @@ fn err<T>(msg: impl Into<String>) -> Result<T, CodecError> {
     Err(CodecError::Malformed(msg.into()))
 }
 
-/// The raw lexical token of a scalar — the input the canonical form normalizes.
-/// bool -> "true"/"false"; string -> the string; number -> its plain decimal
-/// string (serde_json's `Number::to_string()` gives "5" / "1.5", never
-/// scientific notation). The canonical crate re-normalizes from there.
-fn lexical(value: &Json) -> String {
-    match value {
-        Json::Bool(b) => {
-            if *b {
-                "true".to_string()
-            } else {
-                "false".to_string()
-            }
-        }
-        Json::String(s) => s.clone(),
+/// Past any exponent a double reaches, so a number's plain digits stay short.
+const MAX_EXPONENT: i32 = 400;
+
+/// A number's value in canonical plain digits, whatever way its token writes
+/// it: `5.0` is `5`, `8E+2` is `800`.
+fn plain_digits(token: &str) -> Option<String> {
+    let (sign, rest) = match token.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", token),
+    };
+    let (mantissa, shift) = match rest.split_once(['e', 'E']) {
+        Some((mantissa, exponent)) => (mantissa, exponent.parse::<i32>().ok()?),
+        None => (rest, 0),
+    };
+    if !(-MAX_EXPONENT..=MAX_EXPONENT).contains(&shift) {
+        return None;
+    }
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = |text: &str| text.bytes().all(|b| b.is_ascii_digit());
+    if whole.is_empty() || !digits(whole) || !digits(fraction) {
+        return None;
+    }
+    let before = "0".repeat(shift.min(0).unsigned_abs() as usize);
+    let after = "0".repeat(shift.max(0) as usize);
+    let written = format!("{}{}{}{}", before, whole, fraction, after);
+    let point = whole.len() + shift.max(0) as usize;
+    canonical_decimal(&format!(
+        "{}{}.{}",
+        sign,
+        &written[..point],
+        &written[point..]
+    ))
+    .ok()
+}
+
+/// The shortest plain digits that read back as the double nearest a number,
+/// which is all most JSON readers keep of it.
+fn double_digits(token: &str) -> Option<String> {
+    plain_digits(&canonical_double(token).ok()?)
+}
+
+/// The text a scalar is hashed as. A string is its own text, and a double or
+/// float the token its carrier reads. Any other number is hashed by its value,
+/// where its datatype is an integer, a decimal, or one this library doesn't
+/// know, so every language hashes `5.0` as `5`. A datatype known to hold no
+/// number refuses one, and every datatype refuses what isn't a scalar, rather
+/// than hash a language's own way of writing it (runtime#136, runtime#102).
+fn lexical(
+    prop: &Json,
+    datatype: &str,
+    carrier: Option<Carrier>,
+    value: &Json,
+) -> Result<String, CodecError> {
+    let predicate = prop
+        .get("predicate")
+        .and_then(|p| p.as_str())
+        .unwrap_or("(no predicate)");
+    let number = match value {
+        Json::Bool(b) => return Ok(b.to_string()),
+        Json::String(s) => return Ok(s.clone()),
         Json::Number(n) => n.to_string(),
-        other => other.to_string(),
+        other => {
+            return err(format!(
+                "{}: a value of {} is a string, a number or a boolean, got {} [not-a-scalar]",
+                predicate,
+                datatype,
+                describe_json(other)
+            ))
+        }
+    };
+    match carrier {
+        Some(Carrier::Double | Carrier::Float) => Ok(number),
+        None | Some(Carrier::Integer | Carrier::Decimal) => match plain_digits(&number) {
+            Some(digits) if carrier.is_some() || double_digits(&number) == Some(digits.clone()) => {
+                Ok(digits)
+            }
+            _ => err(format!(
+                "{}: a double doesn't hold {}; pass its text [unsafe-number]",
+                predicate, number
+            )),
+        },
+        Some(_) => err(format!(
+            "{}: {} holds no number, got {}; pass its text [number-in-text]",
+            predicate, datatype, number
+        )),
     }
 }
 
@@ -528,15 +597,21 @@ fn build_value(prop: &Json, raw: &Json, schema: &Json) -> Result<Value, CodecErr
         .ok_or_else(|| CodecError::Malformed("schema prop is missing 'kind'".into()))?;
     if kind == "object" {
         // A node: a reference (`{"$ref"}`) or an embedded resource.
-        if let Some(reference) = raw.get("$ref").and_then(|r| r.as_str()) {
-            return Ok(Value::Reference(reference.to_string()));
+        if let Some(reference) = raw.get("$ref") {
+            return match reference {
+                Json::String(uri) => Ok(Value::Reference(uri.clone())),
+                other => err(format!(
+                    "$ref must be a string, got {} [not-a-scalar]",
+                    describe_json(other)
+                )),
+            };
         }
         if let Some(map) = raw.as_object() {
             return embedded_value(prop, map, schema);
         }
         return err(format!(
             "Object property expects a reference ({{\"$ref\": ...}}) or an embedded \
-             node (a map), got {}",
+             node (a map), got {} [not-a-node]",
             raw
         ));
     }
@@ -544,13 +619,12 @@ fn build_value(prop: &Json, raw: &Json, schema: &Json) -> Result<Value, CodecErr
         .get("datatype")
         .and_then(|d| d.as_str())
         .ok_or_else(|| CodecError::Malformed("datatype prop is missing 'datatype'".into()))?;
-    match carrier_of(datatype) {
-        None => Ok(Value::Raw(lexical(raw))),
-        Some(carrier) => Ok(Value::Typed {
-            carrier,
-            lexical: lexical(raw),
-        }),
-    }
+    let carrier = carrier_of(datatype);
+    let lexical = lexical(prop, datatype, carrier, raw)?;
+    Ok(match carrier {
+        None => Value::Raw(lexical),
+        Some(carrier) => Value::Typed { carrier, lexical },
+    })
 }
 
 /// Canonicalize an embedded value (0.2.0): a map with no `$id`, an optional
