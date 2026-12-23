@@ -84,7 +84,8 @@ export class WireError extends Error {
   }
 }
 
-const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true });
+// ignoreBOM keeps a leading U+FEFF in the text, where the default drops it.
+const strictUtf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const utf8Encoder = new TextEncoder();
 
 const HEX: string[] = [];

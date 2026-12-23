@@ -37,7 +37,7 @@ in place.
   Python; a Swift `String` is a sequence of `Unicode.Scalar`s and cannot).
 
   Swift therefore has NO capabilities and skips all six gated write vectors,
-  running 53 of 59 — the same position Rust and Go take on the numeric ones.
+  running 59 of 65 — the same position Rust and Go take on the numeric ones.
 
 ## Ports
 
