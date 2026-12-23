@@ -244,8 +244,23 @@ fn sign(x: f64) -> f64 {
     } else if x < 0.0 {
         -1.0
     } else {
-        0.0 // matches JS Math.sign for +0/-0 within the always-finite domain
+        x + 0.0 // 0 for a -0, and NaN for NaN
     }
+}
+
+/// The lesser number, NaN where either is, and -0 below 0: Rust's own `min` leaves out a NaN.
+fn least(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if a.total_cmp(&b).is_lt() {
+        a
+    } else {
+        b
+    }
+}
+
+fn greatest(a: f64, b: f64) -> f64 {
+    -least(-a, -b)
 }
 
 fn truthy(n: f64) -> bool {
@@ -274,21 +289,21 @@ fn unary(typ: &str, x: f64) -> Result<f64, ExpressionError> {
         "kanonak.org/transformations/Negate" => Ok(-x),
         "kanonak.org/math/Exp" => Ok(x.exp()),
         "kanonak.org/math/Ln" => {
-            if x <= 0.0 {
+            if x <= 0.0 || x.is_nan() {
                 err("Ln of a non-positive number")
             } else {
                 Ok(x.ln())
             }
         }
         "kanonak.org/math/Log10" => {
-            if x <= 0.0 {
+            if x <= 0.0 || x.is_nan() {
                 err("Log10 of a non-positive number")
             } else {
                 Ok(x.log10())
             }
         }
         "kanonak.org/math/Sqrt" => {
-            if x < 0.0 {
+            if x < 0.0 || x.is_nan() {
                 err("Sqrt of a negative number")
             } else {
                 Ok(x.sqrt())
@@ -317,8 +332,8 @@ fn binary_arith(typ: &str, a: f64, b: f64) -> Result<f64, ExpressionError> {
         }
         "kanonak.org/math/Power" => Ok(a.powf(b)),
         "kanonak.org/math/Modulo" => floored_mod(a, b),
-        "kanonak.org/math/Minimum" => Ok(a.min(b)),
-        "kanonak.org/math/Maximum" => Ok(a.max(b)),
+        "kanonak.org/math/Minimum" => Ok(least(a, b)),
+        "kanonak.org/math/Maximum" => Ok(greatest(a, b)),
         _ => err(format!("No arithmetic primitive for {typ}")),
     }
 }
@@ -391,8 +406,8 @@ fn boolean_literal_value(b: Option<&Json>) -> Result<bool, ExpressionError> {
 /// identity, the way a literal's number is its value).
 fn literal_value(node: &Json, typ: &str) -> Result<Option<EvalValue>, ExpressionError> {
     match typ {
-        INTEGER_LITERAL => Ok(as_number(node.get("integerLiteral")).map(EvalValue::Num)),
-        DECIMAL_LITERAL => Ok(as_number(node.get("decimalLiteral")).map(EvalValue::Num)),
+        INTEGER_LITERAL => numeric_literal_value(node, typ, "integerLiteral"),
+        DECIMAL_LITERAL => numeric_literal_value(node, typ, "decimalLiteral"),
         BOOLEAN_LITERAL => Ok(Some(EvalValue::Num(boolnum(boolean_literal_value(node.get("booleanLiteral"))?)))),
         STRING_LITERAL => match node.get("stringLiteral") {
             Some(Json::String(s)) => Ok(Some(EvalValue::Str(s.clone()))),
@@ -406,11 +421,19 @@ fn literal_value(node: &Json, typ: &str) -> Result<Option<EvalValue>, Expression
     }
 }
 
-fn as_number(v: Option<&Json>) -> Option<f64> {
-    match v {
+/// An IntegerLiteral's or a DecimalLiteral's value: a number, or its text. What Rust's own reader takes
+/// beyond a numeral's characters, such as `inf`, differs from the other languages'.
+fn numeric_literal_value(node: &Json, typ: &str, key: &str) -> Result<Option<EvalValue>, ExpressionError> {
+    let value = match node.get(key) {
         Some(Json::Number(n)) => n.as_f64(),
-        Some(Json::String(s)) => s.parse::<f64>().ok(),
+        Some(Json::String(s)) => Some(s)
+            .filter(|numeral| numeral.bytes().all(|b| b"0123456789+-.eE".contains(&b)))
+            .and_then(|numeral| numeral.parse().ok()),
         _ => None,
+    };
+    match value.filter(|value| value.is_finite()) {
+        Some(value) => Ok(Some(EvalValue::Num(value))),
+        None => err(format!("{typ}'s {key} must be a finite number or its text, got {:?}", node.get(key))),
     }
 }
 
@@ -561,10 +584,14 @@ fn list_fold(typ: &str, list: Vec<EvalValue>, node: &Json) -> Result<EvalValue, 
             for el in &list {
                 nums.push(require_num(el, "Median")?);
             }
+            if nums.iter().any(|n| n.is_nan()) {
+                return Ok(EvalValue::Num(f64::NAN));
+            }
             nums.sort_by(f64::total_cmp);
             let middle = nums.len() / 2;
+            // Adding 0 makes a -0 0, since where a sort puts one beside a 0 is each language's own.
             Ok(EvalValue::Num(if nums.len() % 2 == 1 {
-                nums[middle]
+                nums[middle] + 0.0
             } else {
                 (nums[middle - 1] + nums[middle]) / 2.0
             }))
@@ -1347,7 +1374,7 @@ fn go<C>(
                 let v = require_num(&go(operand(node, typ, a)?, ctx, resolve, options, frames)?, typ)?;
                 let lo = require_num(&go(operand(node, typ, b)?, ctx, resolve, options, frames)?, typ)?;
                 let hi = require_num(&go(operand(node, typ, c)?, ctx, resolve, options, frames)?, typ)?;
-                return Ok(EvalValue::Num(v.max(lo).min(hi)));
+                return Ok(EvalValue::Num(least(greatest(v, lo), hi)));
             }
         }
     }
@@ -1588,7 +1615,7 @@ fn trace<C>(
                 let v = require_num(&tv.value, typ)?;
                 let lo = require_num(&tlo.value, typ)?;
                 let hi = require_num(&thi.value, typ)?;
-                return Ok(parent(typ, EvalValue::Num(v.max(lo).min(hi)), vec![tv, tlo, thi]));
+                return Ok(parent(typ, EvalValue::Num(least(greatest(v, lo), hi)), vec![tv, tlo, thi]));
             }
         }
     }

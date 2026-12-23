@@ -271,10 +271,46 @@ _KIND_PREDICATES: Dict[str, Callable[[Value], bool]] = {
 # Primitives — the authored, determinism-bearing folds.
 # ---------------------------------------------------------------------------
 
+def _whole(rounded: Callable[[float], int], x: float) -> float:
+    """Python's floor and ceil give an int, which holds no infinity and no -0."""
+    return math.copysign(float(rounded(x)), x) if math.isfinite(x) and x != 0 else x
+
+
+def _exp(x: float) -> float:
+    try:
+        return math.exp(x)
+    except OverflowError:
+        return math.inf
+
+
+def _pow(a: float, b: float) -> float:
+    """IEEE 754's power, where Python raises: past a double's range, a zero to a negative power, and a negative number
+    to a fraction."""
+    odd = math.fmod(b, 2) != 0 if math.isfinite(b) else False
+    try:
+        return math.pow(a, b)
+    except OverflowError:
+        return -math.inf if a < 0 and odd else math.inf
+    except ValueError:
+        if a != 0:
+            return math.nan
+        return math.copysign(math.inf, a) if odd and b == math.floor(b) else math.inf
+
+
+def _least(a: float, b: float) -> float:
+    if math.isnan(a) or math.isnan(b):
+        return math.nan
+    return math.copysign(0.0, min(math.copysign(1, a), math.copysign(1, b))) if a == b == 0 else min(a, b)
+
+
+def _greatest(a: float, b: float) -> float:
+    return -_least(-a, -b)
+
+
 def _floored_mod(a: float, b: float) -> float:
     if b == 0.0:
         raise ExpressionError("Modulo by zero")
-    return a - b * math.floor(a / b)
+    return a - b * _whole(math.floor, a / b)
 
 
 def _round_half_away(a: float) -> float:
@@ -313,14 +349,14 @@ def _divide(a: float, b: float) -> float:
 UNARY: Dict[str, Callable[[float], float]] = {
     f"{TX}/Abs": abs,
     f"{TX}/Negate": lambda x: -x,
-    f"{MATH}/Exp": math.exp,
+    f"{MATH}/Exp": _exp,
     f"{MATH}/Ln": _ln,
     f"{MATH}/Log10": _log10,
     f"{MATH}/Sqrt": _sqrt,
-    f"{MATH}/Floor": lambda x: float(math.floor(x)),
-    f"{MATH}/Ceil": lambda x: float(math.ceil(x)),
+    f"{MATH}/Floor": lambda x: _whole(math.floor, x),
+    f"{MATH}/Ceil": lambda x: _whole(math.ceil, x),
     f"{MATH}/Round": _round_half_away,
-    f"{MATH}/Sign": lambda x: math.copysign(1.0, x) if x != 0 else 0.0,
+    f"{MATH}/Sign": lambda x: x if math.isnan(x) else math.copysign(1.0, x) if x != 0 else 0.0,
 }
 
 BINARY_ARITH: Dict[str, Callable[[float, float], float]] = {
@@ -328,10 +364,10 @@ BINARY_ARITH: Dict[str, Callable[[float, float], float]] = {
     f"{TX}/Subtract": lambda a, b: a - b,
     f"{TX}/Multiply": lambda a, b: a * b,
     f"{TX}/Divide": _divide,
-    f"{MATH}/Power": lambda a, b: math.pow(a, b),
+    f"{MATH}/Power": _pow,
     f"{MATH}/Modulo": _floored_mod,
-    f"{MATH}/Minimum": min,
-    f"{MATH}/Maximum": max,
+    f"{MATH}/Minimum": _least,
+    f"{MATH}/Maximum": _greatest,
 }
 
 # Ordering comparisons are PREDICATES: on non-numeric operands they fail
@@ -356,11 +392,30 @@ def _values_equal(a: Value, b: Value) -> bool:
     return False
 
 
+# What Python's own reader takes beyond these, such as 1_000 or nan, differs from the other languages'.
+_NUMERAL_CHARACTERS = frozenset("0123456789+-.eE")
+
+
+def _numeric_literal_value(node: ExprNode, typ: str, key: str) -> float:
+    """An IntegerLiteral's or a DecimalLiteral's value: a number, or its text."""
+    held = node.get(key)
+    if isinstance(held, float):
+        return held
+    if not isinstance(held, bool) and (not isinstance(held, str) or _NUMERAL_CHARACTERS.issuperset(held)):
+        try:
+            value = float(held)  # an int, a Decimal or a numeral
+            if math.isfinite(value):
+                return value
+        except (TypeError, ValueError, OverflowError):
+            pass
+    raise ExpressionError(f"{typ}'s {key} must be a finite number or its text, got {held!r}")
+
+
 def _literal_value(node: ExprNode, typ: str) -> Optional[Value]:
     if typ == _INTEGER_LITERAL:
-        return float(node.get("integerLiteral"))
+        return _numeric_literal_value(node, typ, "integerLiteral")
     if typ == _DECIMAL_LITERAL:
-        return float(node.get("decimalLiteral"))
+        return _numeric_literal_value(node, typ, "decimalLiteral")
     if typ == _BOOLEAN_LITERAL:
         return _bool(_boolean_literal_value(node))
     if typ == _STRING_LITERAL:
@@ -458,8 +513,11 @@ def _list_fold(typ: str, items: List[Value], node: ExprNode) -> Value:
         if not items:
             raise ExpressionError("Median on an empty list is undefined; guard with IsSet")
         nums = sorted(float(_require_num(el, "Median")) for el in items)
+        if any(math.isnan(n) for n in nums):
+            return math.nan
         middle = len(nums) // 2
-        return nums[middle] if len(nums) % 2 == 1 else (nums[middle - 1] + nums[middle]) / 2
+        # Adding 0 makes a -0 0, since where a sort puts one beside a 0 is each language's own.
+        return nums[middle] + 0.0 if len(nums) % 2 == 1 else (nums[middle - 1] + nums[middle]) / 2
     if typ == f"{TX}/Join":
         sep = node.get("separator")
         sep = sep if isinstance(sep, str) else ""
@@ -932,6 +990,12 @@ def _operand(node: ExprNode, typ: str, key: str) -> ExprNode:
     return v
 
 
+def _node_of(item: Any, typ: str) -> ExprNode:
+    if not isinstance(item, Mapping):
+        raise ExpressionError(f"{typ} holds an operand that is no expression")
+    return item
+
+
 # ---------------------------------------------------------------------------
 # The kernel's node classes.
 # ---------------------------------------------------------------------------
@@ -1033,7 +1097,7 @@ def _go(
             is_and = typ == f"{TX}/And"
             # Short-circuit; empty And vacuously true, empty Or false.
             for item in items:
-                v = _truthy(_require_num(_go(item, ctx, resolve, options, frames), typ))
+                v = _truthy(_require_num(_go(_node_of(item, typ), ctx, resolve, options, frames), typ))
                 if is_and and not v:
                     return 0.0
                 if not is_and and v:
@@ -1043,7 +1107,7 @@ def _go(
         v = _require_num(_go(_operand(node, typ, arity[1]), ctx, resolve, options, frames), typ)
         lo = _require_num(_go(_operand(node, typ, arity[2]), ctx, resolve, options, frames), typ)
         hi = _require_num(_go(_operand(node, typ, arity[3]), ctx, resolve, options, frames), typ)
-        return min(max(v, lo), hi)
+        return _least(_greatest(v, lo), hi)
 
     if typ == _NOT:
         x = _go(_operand(node, typ, "operand"), ctx, resolve, options, frames)
@@ -1223,7 +1287,7 @@ def _trace(
             is_and = typ == f"{TX}/And"
             children: List[TraceNode] = []
             for item in items:
-                child = _trace(item, ctx, resolve, options, frames)
+                child = _trace(_node_of(item, typ), ctx, resolve, options, frames)
                 children.append(child)
                 v = _truthy(_require_num(child.value, typ))
                 # Same short-circuit as evaluate: later operands never run
@@ -1239,7 +1303,7 @@ def _trace(
         v = _require_num(tv.value, typ)
         lo = _require_num(tlo.value, typ)
         hi = _require_num(thi.value, typ)
-        return TraceNode(typ, min(max(v, lo), hi), [tv, tlo, thi])
+        return TraceNode(typ, _least(_greatest(v, lo), hi), [tv, tlo, thi])
 
     if typ == _NOT:
         x = _trace(_operand(node, typ, "operand"), ctx, resolve, options, frames)

@@ -195,7 +195,8 @@ public final class Expression {
     /** Polymorphic tx.Equals: scalars by value, refs by URI identity, lists never equal,
      * cross-kind false. Never errors. */
     private static boolean valuesEqual(Object a, Object b) {
-        if (a instanceof Double && b instanceof Double) return a.equals(b);
+        // Not equals: it tells 0 from -0.
+        if (a instanceof Double && b instanceof Double) return ((Double) a).doubleValue() == ((Double) b).doubleValue();
         if (a instanceof String && b instanceof String) return a.equals(b);
         if (a instanceof Ref && b instanceof Ref) return a.equals(b);
         return false;
@@ -214,13 +215,26 @@ public final class Expression {
         return (Map<String, Object>) v;
     }
 
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> nodeOf(Object item, String typ) {
+        if (!(item instanceof Map)) throw err(typ + " holds an operand that is no expression");
+        return (Map<String, Object>) item;
+    }
+
     private static double toNumber(Object v) {
         if (v instanceof Number) return ((Number) v).doubleValue();
         if (v instanceof String) {
-            try { return Double.parseDouble((String) v); } catch (NumberFormatException e) { throw err("not a number: " + v); }
+            try {
+                double value = NUMERAL.matcher((String) v).matches() ? Double.parseDouble((String) v) : Double.NaN;
+                if (Double.isFinite(value)) return value;
+            } catch (NumberFormatException e) { /* refused below, as any other text is */ }
         }
-        throw err("not a number: " + v);
+        throw err("a numeric literal must be a finite number or its text, got " + v);
     }
+
+    /** A numeral's characters: what Java's own reader takes beyond them, such as 1d or white space, differs from the
+     * other languages'. */
+    private static final Pattern NUMERAL = Pattern.compile("[0-9+\\-.eE]+");
 
     /** A literal node's value, or null when not a literal (the domain has no null values,
      * so null is safe as the not-a-literal sentinel). */
@@ -883,7 +897,7 @@ public final class Expression {
             case MATH + "/Floor": return Math.floor(x);
             case MATH + "/Ceil": return Math.ceil(x);
             case MATH + "/Round": return roundHalfAway(x);
-            case MATH + "/Sign": return Math.signum(x);
+            case MATH + "/Sign": return x == 0 ? 0 : Math.signum(x);
             default: throw err("No unary primitive for " + typ);
         }
     }
@@ -968,8 +982,10 @@ public final class Expression {
                 double[] nums = new double[items.size()];
                 for (int i = 0; i < nums.length; i++) nums[i] = requireNum(items.get(i), "Median");
                 java.util.Arrays.sort(nums);
+                if (Double.isNaN(nums[nums.length - 1])) return Double.NaN; // sort puts a NaN last
                 int middle = nums.length / 2;
-                return nums.length % 2 == 1 ? nums[middle] : (nums[middle - 1] + nums[middle]) / 2;
+                // Adding 0 makes a -0 0, since where a sort puts one beside a 0 is each language's own.
+                return nums.length % 2 == 1 ? nums[middle] + 0.0 : (nums[middle - 1] + nums[middle]) / 2;
             }
             case TX + "/Join": {
                 Object sepRaw = node.get("separator");
@@ -1109,7 +1125,7 @@ public final class Expression {
                     if (!(itemsRaw instanceof List)) throw err(typ + " expects an '" + ar.a + "' list");
                     boolean isAnd = typ.equals(TX + "/And");
                     for (Object item : (List<Object>) itemsRaw) {
-                        boolean v = truthy(requireNum(go((Map<String, Object>) item, ctx, resolve, options, frames), typ));
+                        boolean v = truthy(requireNum(go(nodeOf(item, typ), ctx, resolve, options, frames), typ));
                         if (isAnd && !v) return 0.0;
                         if (!isAnd && v) return 1.0;
                     }
@@ -1287,7 +1303,7 @@ public final class Expression {
                     boolean isAnd = typ.equals(TX + "/And");
                     List<TraceNode> children = new ArrayList<>();
                     for (Object item : (List<Object>) itemsRaw) {
-                        TraceNode child = trace((Map<String, Object>) item, ctx, resolve, options, frames);
+                        TraceNode child = trace(nodeOf(item, typ), ctx, resolve, options, frames);
                         children.add(child);
                         boolean v = truthy(requireNum(child.value, typ));
                         if (isAnd && !v) return parent(typ, 0.0, children);

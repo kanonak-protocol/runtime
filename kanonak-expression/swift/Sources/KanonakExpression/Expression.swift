@@ -88,6 +88,14 @@ public indirect enum EvalValue: Equatable {
     case ref(String)
     case list([EvalValue])
 
+    /// Texts and references are equal where their characters are the same, as every other port has it.
+    public static func == (a: EvalValue, b: EvalValue) -> Bool {
+        switch (a, b) {
+        case let (.list(x), .list(y)): return x == y
+        default: return valuesEqual(a, b)
+        }
+    }
+
     var kind: String {
         switch self {
         case .num: return "number"
@@ -238,6 +246,19 @@ private func requireNum(_ v: EvalValue, _ op: String) throws -> Double {
     return n
 }
 
+/// The lesser number, NaN where either is, and -0 below 0, whatever their order.
+private func least(_ a: Double, _ b: Double) -> Double {
+    if a.isNaN || b.isNaN { return .nan }
+    if a == 0, b == 0 { return a.sign == .minus ? a : b }
+    return Swift.min(a, b)
+}
+
+private func greatest(_ a: Double, _ b: Double) -> Double { -least(-a, -b) }
+
+/// Whether two texts are the same characters. Swift's own `==` calls an accented letter equal to the letter and its
+/// accent written apart, which no other language does.
+private func isSameText(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
 private func unaryPrim(_ typ: String, _ x: Double) throws -> Double {
     switch typ {
     case "\(tx)/Abs": return abs(x)
@@ -255,7 +276,7 @@ private func unaryPrim(_ typ: String, _ x: Double) throws -> Double {
     case "\(math)/Floor": return x.rounded(.down)
     case "\(math)/Ceil": return x.rounded(.up)
     case "\(math)/Round": return roundHalfAway(x)
-    case "\(math)/Sign": return x > 0 ? 1 : (x < 0 ? -1 : 0)
+    case "\(math)/Sign": return x > 0 ? 1 : (x < 0 ? -1 : x + 0) // 0 for a -0, and NaN for NaN
     default: throw ExpressionError("No unary primitive for \(typ)")
     }
 }
@@ -270,8 +291,8 @@ private func binaryArith(_ typ: String, _ a: Double, _ b: Double) throws -> Doub
         return a / b
     case "\(math)/Power": return Foundation.pow(a, b)
     case "\(math)/Modulo": return try flooredMod(a, b)
-    case "\(math)/Minimum": return Swift.min(a, b)
-    case "\(math)/Maximum": return Swift.max(a, b)
+    case "\(math)/Minimum": return least(a, b)
+    case "\(math)/Maximum": return greatest(a, b)
     default: throw ExpressionError("No arithmetic primitive for \(typ)")
     }
 }
@@ -295,8 +316,8 @@ private func binaryOrder(_ typ: String, _ a: Double, _ b: Double) -> Double {
 private func valuesEqual(_ a: EvalValue, _ b: EvalValue) -> Bool {
     switch (a, b) {
     case let (.num(x), .num(y)): return x == y
-    case let (.str(x), .str(y)): return x == y
-    case let (.ref(x), .ref(y)): return x == y
+    case let (.str(x), .str(y)): return isSameText(x, y)
+    case let (.ref(x), .ref(y)): return isSameText(x, y)
     default: return false
     }
 }
@@ -316,11 +337,20 @@ private func operand(_ node: ExprNode, _ typ: String, _ key: String) throws -> E
 }
 
 private func toNumber(_ v: Any?) throws -> Double {
+    if let v, type(of: v) == Bool.self { throw ExpressionError("a numeric literal must be a finite number or its text, got \(v)") }
     if let n = v as? Double { return n }
     if let n = v as? Int { return Double(n) }
     if let n = v as? NSNumber { return n.doubleValue }
-    if let s = v as? String, let n = Double(s) { return n }
-    throw ExpressionError("not a number: \(String(describing: v))")
+    if let s = v as? String, let n = numeral(s) { return n }
+    throw ExpressionError("a numeric literal must be a finite number or its text, got \(String(describing: v))")
+}
+
+/// A numeral's value. What Swift's own reader takes beyond a numeral's characters, such as `0x1p3` or `inf`, differs from
+/// the other languages'.
+private func numeral(_ text: String) -> Double? {
+    let characters = Set("0123456789+-.eE".utf8)
+    guard text.utf8.allSatisfy(characters.contains) else { return nil }
+    return Double(text).flatMap { $0.isFinite ? $0 : nil }
 }
 
 /// A literal node's value, or nil when not a literal.
@@ -446,8 +476,10 @@ private func listFold(_ typ: String, _ items: [EvalValue], _ node: ExprNode) thr
             throw ExpressionError("Median on an empty list is undefined; guard with IsSet")
         }
         let nums = try items.map { try requireNum($0, "Median") }.sorted()
+        if nums.contains(where: \.isNaN) { return .num(.nan) }
         let middle = nums.count / 2
-        return .num(nums.count % 2 == 1 ? nums[middle] : (nums[middle - 1] + nums[middle]) / 2)
+        // Adding 0 makes a -0 0, since where a sort puts one beside a 0 is each language's own.
+        return .num(nums.count % 2 == 1 ? nums[middle] + 0 : (nums[middle - 1] + nums[middle]) / 2)
     case "\(tx)/Join":
         let sep = node["separator"] as? String ?? ""
         var parts: [String] = []
@@ -995,10 +1027,10 @@ private func foldOrdered<C>(
         throw ExpressionError("No closure supplied for ordering property '\(via)'")
     }
     let value: Double
-    if left == right {
+    if isSameText(left, right) {
         value = boolNum(typ == isAtLeastType)
     } else {
-        value = boolNum(closure[left]?.contains(right) ?? false)
+        value = boolNum(closure[left]?.contains { isSameText($0, right) } ?? false)
     }
     return (value, left, right)
 }
@@ -1038,7 +1070,7 @@ public func evaluates(_ typeUri: String) -> Bool {
 private typealias Frames = [(name: String, value: EvalValue)]
 
 private func boundValue(_ frames: Frames, _ name: String) -> EvalValue? {
-    for (n, v) in frames.reversed() where n == name { return v }
+    for (n, v) in frames.reversed() where isSameText(n, name) { return v }
     return nil
 }
 
@@ -1101,7 +1133,7 @@ private func go<C>(
             let v = try requireNum(try go(try operand(node, typ, aKey), ctx, resolve, options, &frames), typ)
             let lo = try requireNum(try go(try operand(node, typ, bKey), ctx, resolve, options, &frames), typ)
             let hi = try requireNum(try go(try operand(node, typ, cKey), ctx, resolve, options, &frames), typ)
-            return .num(Swift.min(Swift.max(v, lo), hi))
+            return .num(least(greatest(v, lo), hi))
         }
     }
 
@@ -1297,7 +1329,7 @@ private func trace<C>(
             let v = try requireNum(tv.value, typ)
             let lo = try requireNum(tlo.value, typ)
             let hi = try requireNum(thi.value, typ)
-            return TraceNode(typ, .num(Swift.min(Swift.max(v, lo), hi)), [tv, tlo, thi])
+            return TraceNode(typ, .num(least(greatest(v, lo), hi)), [tv, tlo, thi])
         }
     }
 

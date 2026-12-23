@@ -187,8 +187,8 @@ public final class Conformance {
 
             if (expectError) {
                 boolean evalThrew = false, explainThrew = false;
-                try { Expression.evaluate(expr, ctx, Conformance::resolve, options); } catch (RuntimeException e) { evalThrew = true; }
-                try { Expression.explain(expr, ctx, Conformance::resolve, options); } catch (RuntimeException e) { explainThrew = true; }
+                try { Expression.evaluate(expr, ctx, Conformance::resolve, options); } catch (ExpressionError e) { evalThrew = true; }
+                try { Expression.explain(expr, ctx, Conformance::resolve, options); } catch (ExpressionError e) { explainThrew = true; }
                 if (evalThrew && explainThrew) pass++;
                 else { fail++; System.out.println("  FAIL [" + name + "/" + id + "] expected an error from evaluate AND explain"); }
                 continue;
