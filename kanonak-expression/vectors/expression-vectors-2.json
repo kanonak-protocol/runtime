@@ -3632,6 +3632,24 @@
       "description": "An operand that is no node is the kernel's own error",
       "expr": {"type": "kanonak.org/transformations/And", "operands": ["true"]},
       "expectError": true
+    },
+    {
+      "id": "minimum-of-nan-and-negative-infinity",
+      "description": "NaN stays NaN beside an infinity too, which it doesn't equal: a language's own function may give the infinity instead",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Minimum", "arithLeft": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}}, "compareRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}},
+      "expected": 0
+    },
+    {
+      "id": "maximum-of-infinity-and-nan",
+      "description": "NaN stays NaN beside an infinity too, which it doesn't equal: a language's own function may give the infinity instead",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Maximum", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}}, "compareRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}},
+      "expected": 0
+    },
+    {
+      "id": "clip-of-nan-to-negative-infinity",
+      "description": "NaN stays NaN beside an infinity too, which it doesn't equal: a language's own function may give the infinity instead",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Clip", "clipValue": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}, "clipLower": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}, "clipUpper": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}}, "compareRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}},
+      "expected": 0
     }
   ]
 }

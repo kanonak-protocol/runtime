@@ -324,9 +324,9 @@ func binaryArith(typ string, a, b float64) float64 {
 	case math_ + "/Modulo":
 		return flooredMod(a, b)
 	case math_ + "/Minimum":
-		return math.Min(a, b)
+		return min(a, b)
 	case math_ + "/Maximum":
-		return math.Max(a, b)
+		return max(a, b)
 	}
 	raise("No arithmetic primitive for %s", typ)
 	return 0
@@ -1487,7 +1487,7 @@ func evalNode(node Node, ctx interface{}, resolve Resolve, opts *Options, frames
 			v := requireNum(evalNode(operand(node, ar.a), ctx, resolve, opts, frames), typ)
 			lo := requireNum(evalNode(operand(node, ar.b), ctx, resolve, opts, frames), typ)
 			hi := requireNum(evalNode(operand(node, ar.c), ctx, resolve, opts, frames), typ)
-			return math.Min(math.Max(v, lo), hi)
+			return min(max(v, lo), hi)
 		}
 	}
 
@@ -1721,7 +1721,7 @@ func explainPanic(node Node, ctx interface{}, resolve Resolve, opts *Options, fr
 			v := requireNum(tv.Value, typ)
 			lo := requireNum(tlo.Value, typ)
 			hi := requireNum(thi.Value, typ)
-			return &TraceNode{Type: typ, Value: math.Min(math.Max(v, lo), hi), Children: []*TraceNode{tv, tlo, thi}}
+			return &TraceNode{Type: typ, Value: min(max(v, lo), hi), Children: []*TraceNode{tv, tlo, thi}}
 		}
 	}
 
