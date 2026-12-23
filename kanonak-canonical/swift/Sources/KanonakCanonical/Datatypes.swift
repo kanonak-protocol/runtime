@@ -205,18 +205,48 @@ private func composition(_ first: Unicode.Scalar, _ second: Unicode.Scalar) -> U
     return compositions[UInt64(a) << 32 | UInt64(b)]
 }
 
+/// Each scalar's canonical decomposition, in turn. Foundation's takes seconds on a long text that isn't ASCII, and a
+/// fraction of one in pieces, which change nothing since each scalar decomposes by itself.
+private func decomposed(_ raw: String) -> [Unicode.Scalar] {
+    var out: [Unicode.Scalar] = []
+    let scalars = raw.unicodeScalars
+    var from = scalars.startIndex
+    while from < scalars.endIndex {
+        let to = scalars.index(from, offsetBy: 256, limitedBy: scalars.endIndex) ?? scalars.endIndex
+        out.append(contentsOf: String(scalars[from..<to]).decomposedStringWithCanonicalMapping.unicodeScalars)
+        from = to
+    }
+    return out
+}
+
 private typealias Classed = (scalar: Unicode.Scalar, combiningClass: UInt8)
 
-/// Each run of combining marks in canonical order, which Foundation's decomposition leaves undone where one character
-/// decomposes into several.
-private func canonicallyOrdered(_ decomposed: String) -> [Classed] {
+/// Each run of combining marks in canonical order: by class, and as they came within one.
+private func canonicallyOrdered(_ decomposed: [Unicode.Scalar]) -> [Classed] {
     var ordered: [Classed] = []
-    for scalar in decomposed.unicodeScalars {
-        let mark = (scalar, scalar.properties.canonicalCombiningClass.rawValue)
-        var at = ordered.count
-        while mark.1 > 0, at > 0, ordered[at - 1].combiningClass > mark.1 { at -= 1 }
-        ordered.insert(mark, at: at)
+    ordered.reserveCapacity(decomposed.count)
+    var run: [Classed] = []
+    func endRun() {
+        if run.count > 1 {
+            let byClass = run.enumerated().sorted {
+                ($0.element.combiningClass, $0.offset) < ($1.element.combiningClass, $1.offset)
+            }
+            ordered.append(contentsOf: byClass.map(\.element))
+        } else {
+            ordered.append(contentsOf: run)
+        }
+        run.removeAll(keepingCapacity: true)
     }
+    for scalar in decomposed {
+        let combiningClass = scalar.properties.canonicalCombiningClass.rawValue
+        if combiningClass > 0 {
+            run.append((scalar, combiningClass))
+        } else {
+            endRun()
+            ordered.append((scalar, 0))
+        }
+    }
+    endRun()
     return ordered
 }
 
@@ -227,7 +257,7 @@ public func canonicalString(_ raw: String) -> String {
     var composed: [Unicode.Scalar] = []
     var starter: Int?
     var previousClass: UInt8 = 0
-    for (scalar, combiningClass) in canonicallyOrdered(raw.decomposedStringWithCanonicalMapping) {
+    for (scalar, combiningClass) in canonicallyOrdered(decomposed(raw)) {
         if let at = starter, previousClass == 0 || previousClass < combiningClass,
             let one = composition(composed[at], scalar)
         {
