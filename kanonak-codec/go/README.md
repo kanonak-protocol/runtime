@@ -8,6 +8,17 @@ via [`kanonak.org/canonical`](../../kanonak-canonical/go) — producing the same
 content-form as the TypeScript/Python references and the `kanonak hash` CLI. It
 also (de)serializes the normalized-JSON wire form.
 
+## Recompute hashes made before 3.3.5
+
+Before 3.3.5, this module required `kanonak-canonical` 1.0.0, and Go builds with exactly that unless your own `go.mod`
+requires a newer one. That version writes some values differently from every other language, so a package holding one
+got a different content hash. `0.1` as an `xsd:float` was written `0.1`, and is now `0.10000000149011612`.
+
+It affects most `xsd:float` values that aren't whole numbers, `xsd:float` and `xsd:double` values of a million or more
+or under 0.0001, and rare dates and times, such as an hour of 24. It also accepted some characters around a value that
+are now refused. If you stored a hash this module made of a package holding such a value, compute it again
+([runtime#127](https://github.com/kanonak-protocol/runtime/issues/127)).
+
 ## Node representation
 
 A node is a plain `map[string]interface{}`: the `$`-envelope (`$type`, `$id`,

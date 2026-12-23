@@ -26,6 +26,8 @@ Subcommands:
                        for a registry that never received the baseline
   vectors              a vector case published in a release never changes within
                        a major (it may only be added to); exit 1 on a violation
+  requirements         a member that builds on another requires the version beside it
+                       here, the one its tests ran with; exit 1 when one doesn't
   swift                the Swift root tag is a release train over all four members:
                        derive its version from theirs and check the declared one
   swift-baseline       print the last root Swift tag (e.g. v0.9.6; empty when none)
@@ -185,6 +187,39 @@ def check_vectors() -> int:
     return 1 if failures else 0
 
 
+# --- requirements ------------------------------------------------------------
+
+# Where each package states the version of the member it builds on. Go and Maven run exactly the version stated, so
+# codec 3.3.4 ran canonical 1.0.0 there while every test here built it with the canonical beside it (runtime#127).
+# C# states none: its ProjectReference is packed as the version beside it. Swift is one package.
+REQUIREMENTS = (
+    ("canonical", "kanonak-codec/typescript/package.json", r'"@kanonak-protocol/canonical": "\^([^"]+)"'),
+    ("canonical", "kanonak-codec/python/pyproject.toml", r'"kanonak-canonical>=([^,"]+),<\d+"'),
+    ("canonical", "kanonak-codec/rust/Cargo.toml", r'^kanonak-canonical = \{ version = "([^"]+)"'),
+    ("canonical", "kanonak-codec/java/pom.xml", r"<artifactId>kanonak-canonical</artifactId>\s*<version>([^<]+)</version>"),
+    ("canonical", "kanonak-codec/go/go.mod", r"^require github\.com/kanonak-protocol/runtime/kanonak-canonical/go v(\S+)"),
+    ("codec", "kanonak-codec/java-jackson/pom.xml", r"<artifactId>kanonak-codec</artifactId>\s*<version>([^<]+)</version>"),
+    ("codec", "kanonak-codec/wasm/Cargo.toml", r'^kanonak-codec = \{ version = "([^"]+)"'),
+)
+
+
+def check_requirements() -> int:
+    failures = 0
+    for member, path, pattern in REQUIREMENTS:
+        want = fmt(declared(member))
+        stated = re.findall(pattern, open(path, encoding="utf-8").read(), re.M)
+        if stated == [want]:
+            print(f"OK        requirements  {path} requires kanonak-{member} {want}")
+            continue
+        failures += 1
+        print(
+            f"::error::REQUIREMENT {path} requires kanonak-{member} {' and '.join(stated) or '(none found)'}, but the one "
+            f"beside it, which its tests ran with, is {want}. Go and Maven run the version stated, so a user would get "
+            f"other code than was tested (runtime#127). Require {want}, and release this member too."
+        )
+    return 1 if failures else 0
+
+
 # --- swift -------------------------------------------------------------------
 
 def swift_declared(text: str) -> Version:
@@ -284,6 +319,8 @@ def main(argv: list) -> int:
         return 0
     if cmd == "vectors":
         return check_vectors()
+    if cmd == "requirements":
+        return check_requirements()
     if cmd == "swift":
         return check_swift()
     if cmd == "swift-baseline":

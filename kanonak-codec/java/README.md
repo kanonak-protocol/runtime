@@ -10,6 +10,17 @@ the hash byte-matches the `kanonak hash` CLI and every other language port.
 - Package: `org.kanonak.codec`
 - Java 17, JDK-only (depends only on `org.kanonak:kanonak-canonical`)
 
+## Recompute hashes made before 3.3.5
+
+Before 3.3.5, this artifact required `kanonak-canonical` 1.0.0, and Maven uses exactly that unless your own `pom.xml`
+requires a newer one. That version writes some values differently from every other language, so a package holding one
+got a different content hash. `0.1` as an `xsd:float` was written `0.1`, and is now `0.10000000149011612`.
+
+It affects most `xsd:float` values that aren't whole numbers, `xsd:float` and `xsd:double` values of ten million or
+more or under 0.001, and rare dates and times, such as an hour of 24. It also accepted some characters around a value
+that are now refused. If you stored a hash this artifact made of a package holding such a value, compute it again
+([runtime#127](https://github.com/kanonak-protocol/runtime/issues/127)).
+
 ## API
 
 A node is a `Map<String, Object>`: the `$`-envelope (`$type`, `$id`, optional
