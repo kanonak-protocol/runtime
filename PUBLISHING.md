@@ -172,7 +172,7 @@ starts:
 | TypeScript | `.github/scripts/ts_api_compat.mjs`: the compiler checks every published export against the built candidate |
 | C# | .NET package validation (ApiCompat) against NuGet, source and binary |
 | Java | `japicmp` against Maven Central, source and binary. A run completing a release Maven Central never received is gated against the version it serves (with a warning) |
-| Swift | `swift package diagnose-api-breaking-changes` against the last root tag (the `compat-swift` job, on macOS) |
+| Swift | `swift package diagnose-api-breaking-changes` against the last root tag (the `compat-swift` job, in `test-swift`'s image) |
 
 Preflight adds the two rules no toolchain is needed for:
 
