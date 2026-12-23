@@ -288,31 +288,71 @@ export interface PackageContext {
   label?: string;
 }
 
-/** A scalar's raw lexical token — the precise input the canonical entry normalizes. */
-function lexical(value: unknown): string {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'bigint') return value.toString();
-  return String(value);
+const NUMBER_TOKEN = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+
+/** Past any exponent a double reaches, so a number's plain digits stay short. */
+const MAX_EXPONENT = 400;
+
+/** A number's value in canonical plain digits, whatever way its token writes it: `5.0` is `5`, `8E+2` is `800`. */
+function plainDigits(token: string): string | undefined {
+  const parts = NUMBER_TOKEN.exec(token);
+  if (!parts) return undefined;
+  const [, sign, whole, fraction = '', exponent = '0'] = parts;
+  const shift = Number(exponent);
+  if (Math.abs(shift) > MAX_EXPONENT) return undefined;
+  const digits = '0'.repeat(Math.max(0, -shift)) + whole + fraction + '0'.repeat(Math.max(0, shift));
+  const point = Math.max(0, -shift) + whole.length + shift;
+  return canonicalDecimal(`${sign}${digits.slice(0, point)}.${digits.slice(point)}`);
 }
 
 /**
  * A JavaScript number holds every integer exactly only up to 2^53, so an integer or decimal carrier refuses a number
  * past it rather than hash a neighbouring value (runtime#37); a bigint or a string carries any integer exactly.
  */
-function exactLexical(prop: CodecProp, raw: unknown): string {
-  if (typeof raw === 'number') {
-    const carrier = carrierOf(prop.datatype!);
-    const unsafe =
-      (carrier === Carrier.Integer && Number.isInteger(raw) && !Number.isSafeInteger(raw)) ||
-      (carrier === Carrier.Decimal && Math.abs(raw) > Number.MAX_SAFE_INTEGER);
-    if (unsafe) {
-      throw new Error(
-        `${prop.predicate}: the number ${raw} is past 2^53, where a JavaScript number can't hold every integer ` +
-          'exactly; pass it as a bigint or a string [unsafe-number]',
-      );
-    }
+function refuseUnsafeNumber(prop: CodecProp, raw: number): void {
+  if (Math.abs(raw) > Number.MAX_SAFE_INTEGER) {
+    throw new Error(
+      `${prop.predicate}: the number ${raw} is past 2^53, where a JavaScript number can't hold every integer ` +
+        'exactly; pass it as a bigint or a string [unsafe-number]',
+    );
   }
-  return lexical(raw);
+}
+
+/**
+ * The text a scalar is hashed as. A string is its own text, and a double or float the token its carrier reads. Any
+ * other number is hashed by its value, where its datatype is an integer, a decimal, or one this library doesn't know,
+ * so every language hashes `5.0` as `5`. A datatype known to hold no number refuses one, and every datatype refuses
+ * what isn't a scalar, rather than hash a language's own way of writing it (runtime#136, runtime#102).
+ */
+function lexical(prop: CodecProp, raw: unknown): string {
+  if (typeof raw === 'string') return raw;
+  if (typeof raw === 'boolean') return String(raw);
+  if (typeof raw !== 'number' && typeof raw !== 'bigint') {
+    throw new Error(
+      `${prop.predicate}: a value of ${prop.datatype} is a string, a number or a boolean, got ${describeKind(raw)} ` +
+        '[not-a-scalar]',
+    );
+  }
+  const carrier = carrierOf(prop.datatype!);
+  if (carrier === Carrier.Double || carrier === Carrier.Float) return String(raw);
+  if (carrier !== undefined && carrier !== Carrier.Integer && carrier !== Carrier.Decimal) {
+    throw new Error(`${prop.predicate}: ${prop.datatype} holds no number, got ${raw}; pass its text [number-in-text]`);
+  }
+  if (typeof raw === 'number' && carrier !== undefined) refuseUnsafeNumber(prop, raw);
+  const digits = plainDigits(String(raw));
+  if (digits === undefined || (carrier === undefined && digits !== doubleDigits(String(raw)))) {
+    throw new Error(`${prop.predicate}: a double doesn't hold ${raw}; pass its text [unsafe-number]`);
+  }
+  return digits;
+}
+
+/** The shortest plain digits that read back as the double nearest a number, which is all most JSON readers keep of it. */
+function doubleDigits(token: string): string | undefined {
+  return plainDigits(String(Number(token)));
+}
+
+function describeKind(value: unknown): string {
+  return value === null ? 'null' : Array.isArray(value) ? 'a list' : typeof value;
 }
 
 /**
@@ -423,7 +463,11 @@ export function typeMatches(
     const c = coordinateOf(uri);
     return c ? `${c.publisher}/${c.package_}/${c.name}` : undefined;
   };
-  for (const member of node.$types ?? (node.$type ? [node.$type] : [])) {
+  const types: unknown = node.$types ?? (node.$type ? [node.$type] : []);
+  if (!Array.isArray(types) || types.some((member) => typeof member !== 'string')) {
+    throw new Error('typeMatches: $types must be an array of type URIs');
+  }
+  for (const member of types as string[]) {
     const match = classFor(schema, member);
     if (!('cls' in match)) continue;
     if (keyOf(match.cls.typeUri) === targetKey) return true;
@@ -572,7 +616,12 @@ function valueOf(prop: CodecProp, raw: unknown, schema: CodecSchema): CanonicalI
     // A node: a reference (`{ $ref }`) or an embedded resource.
     if (raw && typeof raw === 'object') {
       const map = raw as Record<string, unknown>;
-      if ('$ref' in map) return { ref: String(map.$ref) };
+      if ('$ref' in map) {
+        if (typeof map.$ref !== 'string') {
+          throw new Error(`${prop.predicate}: $ref must be a string, got ${describeKind(map.$ref)} [not-a-scalar]`);
+        }
+        return { ref: map.$ref };
+      }
       return embeddedValue(prop, map, schema);
     }
     throw new Error(
@@ -581,7 +630,7 @@ function valueOf(prop: CodecProp, raw: unknown, schema: CodecSchema): CanonicalI
     );
   }
   // Datatype property — a typed scalar carrying its datatype URI.
-  return { lit: exactLexical(prop, raw), datatype: prop.datatype! };
+  return { lit: lexical(prop, raw), datatype: prop.datatype! };
 }
 
 /**
@@ -606,7 +655,7 @@ function embeddedValue(
   const types = validatedTypes(map, `Embedded value under ${prop.predicate}`);
   const explicitType = typeof map.$type === 'string' ? map.$type : undefined;
   const clsUri = explicitType ?? prop.range;
-  if (!clsUri) {
+  if (clsUri === undefined) {
     throw new Error(
       `Cannot map embedded value under ${prop.predicate}: it carries no $type ` +
         'and the property declares no range.'
@@ -621,7 +670,7 @@ function embeddedValue(
     for (const member of types) {
       statements.push({ predicate: schema.typePredicate, value: { ref: member } });
     }
-  } else if (explicitType) {
+  } else if (explicitType !== undefined) {
     statements.push({ predicate: schema.typePredicate, value: { ref: explicitType } });
   }
   const name = typeof map.$name === 'string' && map.$name.length > 0 ? map.$name : undefined;
@@ -754,7 +803,8 @@ export function packageContentHash(
 /**
  * A node's normalized-JSON wire projection. The node is already
  * the wire shape (`$`-envelope + fields keyed as its class's `props` + `Ref<T>`
- * values), so this is a shallow projection that (a) drops `undefined`, and (b)
+ * values), so this is a shallow projection that (a) drops `undefined` and `null`, as every
+ * port does, since a field with no value states nothing, and (b)
  * spreads `$extra` entries back to TOP LEVEL — the open-world assertions ride
  * as sibling fields on the wire (`[JsonExtensionData]` semantics), not under a
  * `$extra` key. A modeled field always wins a name collision with an extra.
@@ -766,11 +816,11 @@ function projectNode(node: CodecNode): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node)) {
     if (k === '$extra') continue;
-    if (v !== undefined) setOwnField(out, k, v);
+    if (v !== undefined && v !== null) setOwnField(out, k, v);
   }
   if (node.$extra) {
     for (const [k, v] of Object.entries(node.$extra)) {
-      if (v !== undefined && !Object.hasOwn(out, k)) setOwnField(out, k, v);
+      if (v !== undefined && v !== null && !Object.hasOwn(out, k)) setOwnField(out, k, v);
     }
   }
   return out;
@@ -993,7 +1043,7 @@ function convertValue(prop: CodecProp, value: unknown, schema: CodecSchema, conv
 }
 
 /**
- * Serialize a node to its normalized-JSON wire form: `$extra` spread back to top level, `undefined` dropped, and each
+ * Serialize a node to its normalized-JSON wire form: `$extra` spread back to top level, `undefined` and `null` dropped, and each
  * integer and decimal value in its JSON form (kanonak-protocol 4.11.0's `numbers-in-json`, runtime#54): a wide
  * integer and a decimal as a string of their canonical digits, a narrow integer as a number. A value outside its
  * datatype's range is refused, ending `[json-number-form]`. The result holds no `bigint`, so `JSON.stringify` writes

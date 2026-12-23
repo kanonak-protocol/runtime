@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Text.RegularExpressions;
 using Kanonak.Canonical;
 
 namespace Kanonak.Codec
@@ -308,11 +309,13 @@ namespace Kanonak.Codec
             string targetKey = KeyOf(target.Value);
 
             var members = new List<string>();
-            if (node.TryGetValue("$types", out var rawTypes) && rawTypes != null
-                && !(rawTypes is string) && !(rawTypes is IDictionary) && rawTypes is IEnumerable items)
+            if (node.TryGetValue("$types", out var rawTypes) && rawTypes != null)
             {
+                if (!IsList(rawTypes, out var items))
+                    throw new ArgumentException("TypeMatches: $types must be a list of type URIs");
                 foreach (var item in items)
-                    if (item is string s) members.Add(s);
+                    members.Add(item as string
+                        ?? throw new ArgumentException("TypeMatches: $types must be a list of type URIs"));
             }
             else
             {
@@ -520,7 +523,9 @@ namespace Kanonak.Codec
                 if (raw is IReadOnlyDictionary<string, object> map)
                 {
                     if (map.TryGetValue("$ref", out var refUri))
-                        return new Reference(Convert.ToString(refUri, CultureInfo.InvariantCulture));
+                        return new Reference(refUri as string ?? throw new ArgumentException(
+                            prop.Predicate + ": $ref must be a string, got " +
+                            (refUri == null ? "null" : refUri.GetType().Name) + " [not-a-scalar]"));
                     return EmbeddedValue(prop, map, schema);
                 }
                 throw new ArgumentException(
@@ -530,8 +535,9 @@ namespace Kanonak.Codec
             }
 
             Carrier? carrier = CarrierMap.CarrierOf(prop.Datatype);
-            if (carrier == null) return new RawScalar(Lexical(raw));
-            return new TypedScalar(carrier.Value, Lexical(raw));
+            string text = HashedText(prop, carrier, raw);
+            if (carrier == null) return new RawScalar(text);
+            return new TypedScalar(carrier.Value, text);
         }
 
         /// <summary>
@@ -576,6 +582,73 @@ namespace Kanonak.Codec
             if (string.IsNullOrEmpty(name)) name = null;
             return new Embedded(name, statements);
         }
+
+        private static readonly Regex NumberToken =
+            new Regex("^(-?)([0-9]+)(?:\\.([0-9]+))?(?:[eE]([+-]?[0-9]{1,9}))?\\z", RegexOptions.CultureInvariant);
+
+        /// <summary>Past any exponent a double reaches, so a number's plain digits stay short.</summary>
+        private const int MaxExponent = 400;
+
+        /// <summary>
+        /// A number's value in canonical plain digits, whatever way its token writes it: <c>5.0</c> is <c>5</c>,
+        /// <c>8E+2</c> is <c>800</c>. Null when it can't be written so.
+        /// </summary>
+        private static string PlainDigits(string token)
+        {
+            Match parts = NumberToken.Match(token);
+            if (!parts.Success) return null;
+            int shift = parts.Groups[4].Success
+                ? int.Parse(parts.Groups[4].Value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture)
+                : 0;
+            if (Math.Abs(shift) > MaxExponent) return null;
+            string whole = parts.Groups[2].Value;
+            string digits = new string('0', Math.Max(0, -shift)) + whole + parts.Groups[3].Value
+                + new string('0', Math.Max(0, shift));
+            int point = whole.Length + Math.Max(0, shift);
+            return Datatypes.CanonicalDecimal(parts.Groups[1].Value + digits.Substring(0, point) + "." + digits.Substring(point));
+        }
+
+        /// <summary>Whether a decimal has the value a number's token writes, with no digit lost.</summary>
+        internal static bool HoldsExactly(decimal value, string token)
+            => PlainDigits(value.ToString(CultureInfo.InvariantCulture)) == PlainDigits(token);
+
+        private static bool IsNumber(object value)
+            => value is byte || value is sbyte || value is short || value is ushort || value is int || value is uint
+                || value is long || value is ulong || value is float || value is double || value is decimal
+                || value is BigInteger;
+
+        /// <summary>
+        /// The text a scalar is hashed as. A string is its own text, and a double or float the token its
+        /// carrier reads. Any other number is hashed by its value, where its datatype is an integer, a decimal,
+        /// or one this library doesn't know, so every language hashes 5.0 as 5. A datatype known to hold no
+        /// number refuses one, and every datatype refuses what isn't a scalar, rather than hash a language's
+        /// own way of writing it (runtime#136, runtime#102).
+        /// </summary>
+        private static string HashedText(CodecProp prop, Carrier? carrier, object raw)
+        {
+            if (raw == null || (raw is IEnumerable && !(raw is string)))
+                throw new ArgumentException(
+                    prop.Predicate + ": a value of " + prop.Datatype + " is a string, a number or a boolean, got " +
+                    (raw == null ? "null" : raw.GetType().Name) + " [not-a-scalar]");
+            if (!IsNumber(raw) || carrier == Carrier.Double || carrier == Carrier.Float) return Lexical(raw);
+            if (carrier != null && carrier != Carrier.Integer && carrier != Carrier.Decimal)
+                throw new ArgumentException(
+                    prop.Predicate + ": " + prop.Datatype + " holds no number, got " + Lexical(raw) +
+                    "; pass its text [number-in-text]");
+            // .NET Framework's "R" format isn't always the shortest.
+            string token = raw is double ? Datatypes.CanonicalDouble(Lexical(raw)) : Lexical(raw);
+            string digits = PlainDigits(token);
+            if (digits == null || (carrier == null && digits != DoubleDigits(token)))
+                throw new ArgumentException(
+                    prop.Predicate + ": a double doesn't hold " + Lexical(raw) + "; pass its text [unsafe-number]");
+            return digits;
+        }
+
+        /// <summary>
+        /// The shortest plain digits that read back as the double nearest a number, which is all most JSON readers
+        /// keep of it.
+        /// </summary>
+        private static string DoubleDigits(string token) => PlainDigits(Datatypes.CanonicalDouble(token));
 
         /// <summary>The raw lexical token of a scalar — the input the canonical form normalizes.</summary>
         private static string Lexical(object value)

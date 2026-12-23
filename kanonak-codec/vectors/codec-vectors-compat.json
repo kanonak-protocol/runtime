@@ -82,6 +82,58 @@
           }
         }
       }
+    },
+    "scalars": {
+      "typePredicate": "kanonak.org/core-rdf@1.1.0/type",
+      "packageTypeUri": "kanonak.org/core-kanonak@2.2.0/Package",
+      "classes": {
+        "example.com/values@1.0.0/Values": {
+          "typeUri": "example.com/values@1.0.0/Values",
+          "props": {
+            "text": {
+              "predicate": "example.com/values@1.0.0/text",
+              "kind": "datatype",
+              "datatype": "kanonak.org/core-xsd/string"
+            },
+            "count": {
+              "predicate": "example.com/values@1.0.0/count",
+              "kind": "datatype",
+              "datatype": "kanonak.org/core-xsd/integer"
+            },
+            "size": {
+              "predicate": "example.com/values@1.0.0/size",
+              "kind": "datatype",
+              "datatype": "kanonak.org/core-xsd/int"
+            },
+            "weight": {
+              "predicate": "example.com/values@1.0.0/weight",
+              "kind": "datatype",
+              "datatype": "kanonak.org/core-xsd/decimal"
+            },
+            "active": {
+              "predicate": "example.com/values@1.0.0/active",
+              "kind": "datatype",
+              "datatype": "kanonak.org/core-xsd/boolean"
+            },
+            "day": {
+              "predicate": "example.com/values@1.0.0/day",
+              "kind": "datatype",
+              "datatype": "kanonak.org/core-xsd/date"
+            },
+            "amount": {
+              "predicate": "example.com/values@1.0.0/amount",
+              "kind": "datatype",
+              "datatype": "example.com/values@1.0.0/Amount"
+            },
+            "part": {
+              "predicate": "example.com/values@1.0.0/part",
+              "kind": "object",
+              "range": "example.com/values@1.0.0/Values"
+            }
+          }
+        }
+      },
+      "labelPredicate": "kanonak.org/core-rdf@1.1.0/label"
     }
   },
   "deserializeCases": [
@@ -527,6 +579,150 @@
       ],
       "why": "deserialize doesn't recurse, so an embedded value keeps an undeclared key inline; hashing refuses it the same way",
       "expectError": "hash-undeclared-statement"
+    },
+    {
+      "id": "number-by-value-in-an-integer",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "count": 5.0, "size": 8E+2 }
+      ],
+      "why": "a number is hashed by its value, whichever way it is written: 5.0 is the integer 5 (runtime#136)",
+      "expectedHash": "sha256:1163a16d23ed379b572b5fe1953fcac2833e19e8fa1eadd0af01a79fd05dda70"
+    },
+    {
+      "id": "number-by-value-same-as-its-text",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "count": "5", "size": "800" }
+      ],
+      "why": "the same values as text give the same hash",
+      "expectedHash": "sha256:1163a16d23ed379b572b5fe1953fcac2833e19e8fa1eadd0af01a79fd05dda70"
+    },
+    {
+      "id": "number-by-value-in-a-decimal",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "weight": [8E+2, 1.50, 2.5e-7, -0.0] }
+      ],
+      "why": "8E+2 is the decimal 800, and 1.50 is 1.5 (runtime#136)",
+      "expectedHash": "sha256:4fa485f92237a0666fe65d486c51beaab1ec38c601a6cf24960edb8adb267adb"
+    },
+    {
+      "id": "number-by-value-in-a-datatype-not-known-here",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "amount": [5.0, 8E+2, 6.8e-8] }
+      ],
+      "why": "a datatype this codec doesn't know may be numeric, so a number there is hashed by its value too",
+      "expectedHash": "sha256:bd888ba2d6d84f6448b0bc41491479ee0bfb2f9b0b96a1af27208478c927f0da"
+    },
+    {
+      "id": "number-by-value-large-and-small",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "amount": [2e23, 1e21, 1e-7, 5e-324, -0, 9007199254740994] }
+      ],
+      "why": "the shortest digits that read back as the same double, with no exponent, however large or small",
+      "expectedHash": "sha256:f337dbecc0c335b03dc833cb19a3459526ca4ce7280a76a1b350a62d46532bc6"
+    },
+    {
+      "id": "number-by-value-large-and-small-as-text",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "amount": ["200000000000000000000000", "1000000000000000000000", "0.0000001", "0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005", "0", "9007199254740994"] }
+      ],
+      "why": "the same digits as text give the same hash",
+      "expectedHash": "sha256:f337dbecc0c335b03dc833cb19a3459526ca4ce7280a76a1b350a62d46532bc6"
+    },
+    {
+      "id": "text-in-a-datatype-not-known-here",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "amount": "5.0" }
+      ],
+      "why": "text stays as it is written there, so \"5.0\" and the number 5.0 differ: a writer who cares sends text",
+      "expectedHash": "sha256:dd85d8b35ad38ede983e941261d9214686fd5814a1b60ff82ed58cfa0f93f617"
+    },
+    {
+      "id": "number-in-text-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "text": 5 }
+      ],
+      "why": "a text field holds text: each language writes a number as text in its own way (runtime#136)",
+      "expectError": "number-in-text"
+    },
+    {
+      "id": "number-in-a-boolean-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "active": 1 }
+      ],
+      "why": "a boolean is true, false, or their text",
+      "expectError": "number-in-text"
+    },
+    {
+      "id": "number-in-a-date-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "day": 2026 }
+      ],
+      "why": "a date is text",
+      "expectError": "number-in-text"
+    },
+    {
+      "id": "map-in-a-scalar-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "text": { "lexicalForm": "Hello" } }
+      ],
+      "why": "a datatype's value is a scalar (runtime#102)",
+      "expectError": "not-a-scalar"
+    },
+    {
+      "id": "list-in-a-list-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "text": [["a"]] }
+      ],
+      "why": "a list holds scalars, and no list (runtime#102)",
+      "expectError": "not-a-scalar"
+    },
+    {
+      "id": "null-in-a-list-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "text": ["a", null] }
+      ],
+      "why": "a null states nothing, so a list holds none (runtime#102)",
+      "expectError": "not-a-scalar"
+    },
+    {
+      "id": "null-reference-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "part": { "$ref": null } }
+      ],
+      "why": "a $ref is text (runtime#102)",
+      "expectError": "not-a-scalar"
+    },
+    {
+      "id": "number-reference-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "part": { "$ref": 256 } }
+      ],
+      "why": "a $ref is text (runtime#102)",
+      "expectError": "not-a-scalar"
+    },
+    {
+      "id": "empty-embedded-type-cannot-hash",
+      "schema": "scalars",
+      "nodes": [
+        { "$type": "example.com/values@1.0.0/Values", "$id": "data.example/values@1.0.0/v1", "part": { "$type": "", "text": "a" } }
+      ],
+      "why": "only a missing $type means the range, and an empty one names no class (runtime#138)",
+      "expectError": "unknown-type"
     }
   ]
 }

@@ -625,7 +625,8 @@ class Program
             case JsonValueKind.Null: return null;
             case JsonValueKind.Number:
                 if (e.TryGetInt64(out long l)) return l;
-                return e.GetDecimal();
+                // A decimal reads 5e-324 as 0.
+                return e.TryGetDecimal(out decimal m) && m != 0 ? (object)m : e.GetDouble();
             default:
                 throw new InvalidOperationException("unsupported JSON kind " + e.ValueKind);
         }
