@@ -9,7 +9,7 @@ const sameOnceComposed = (answer, most) =>
   answer.text !== undefined && most.text !== undefined && answer.text.normalize('NFC') === most.text.normalize('NFC');
 
 /** A whole number written with a fraction, an exponent or a minus before its zero. */
-const LONG_WAY = /^\s*-?\d+(\.\d+)?([eE][+-]?\d+)?\s*$/;
+const LONG_WAY = /^\s*(-0+|-?\d+(\.\d+([eE][+-]?\d+)?|[eE][+-]?\d+))\s*$/;
 
 export const KNOWN = [
   {
