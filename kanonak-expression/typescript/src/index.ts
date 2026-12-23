@@ -285,6 +285,21 @@ function booleanLiteralValue(b: unknown): boolean {
   );
 }
 
+/** A numeral's characters: what each language's own reader takes beyond them, such as `0x10` or white space, differs
+ * between languages. */
+const NUMERAL = /^[0-9+\-.eE]+$/;
+
+/** An IntegerLiteral's or a DecimalLiteral's value: a number, or its text. Anything else is refused. */
+function numericLiteralValue(node: ExprNode, key: string): number {
+  const held = node[key];
+  if (typeof held === 'number' || typeof held === 'bigint') return Number(held);
+  const value = typeof held === 'string' && NUMERAL.test(held) ? Number(held) : NaN;
+  if (!Number.isFinite(value)) {
+    throw new ExpressionError(`${node.type}'s ${key} must be a finite number or its text, got ${JSON.stringify(held)}`);
+  }
+  return value;
+}
+
 function requireDomain(ok: boolean, msg: string): void {
   if (!ok) throw new ExpressionError(msg);
 }
@@ -315,7 +330,7 @@ const UNARY: Record<string, (x: number) => number> = {
   [`${MATH}/Floor`]: (x) => Math.floor(x),
   [`${MATH}/Ceil`]: (x) => Math.ceil(x),
   [`${MATH}/Round`]: roundHalfAway,
-  [`${MATH}/Sign`]: (x) => Math.sign(x),
+  [`${MATH}/Sign`]: (x) => (x === 0 ? 0 : Math.sign(x)),
 };
 
 const BINARY_ARITH: Record<string, (a: number, b: number) => number> = {
@@ -367,8 +382,8 @@ function valuesEqual(a: Value, b: Value): boolean {
  * IntegerLiteral's number is its value). */
 function literalValue(node: ExprNode): Value | undefined {
   switch (node.type) {
-    case INTEGER_LITERAL: return Number(node.integerLiteral);
-    case DECIMAL_LITERAL: return Number(node.decimalLiteral);
+    case INTEGER_LITERAL: return numericLiteralValue(node, 'integerLiteral');
+    case DECIMAL_LITERAL: return numericLiteralValue(node, 'decimalLiteral');
     case BOOLEAN_LITERAL: return bool(booleanLiteralValue(node.booleanLiteral));
     case STRING_LITERAL: {
       const s = node.stringLiteral;
@@ -443,8 +458,10 @@ const LIST_FOLDS: Record<string, ListFold> = {
   [`${TX}/Median`]: (list) => {
     if (list.length === 0) throw new ExpressionError('Median on an empty list is undefined; guard with IsSet');
     const sorted = list.map((el) => requireNumber(el, 'Median')).sort((a, b) => a - b);
+    if (sorted.some(Number.isNaN)) return NaN;
     const middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+    // Adding 0 makes a -0 0, since where a sort puts one beside a 0 is each language's own.
+    return sorted.length % 2 === 1 ? sorted[middle]! + 0 : (sorted[middle - 1]! + sorted[middle]!) / 2;
   },
   [`${TX}/Join`]: (list, node) => {
     const sep = typeof node.separator === 'string' ? node.separator : '';

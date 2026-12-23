@@ -3319,6 +3319,319 @@
       "expr": {"type": "kanonak.org/transformations/Join", "source": {"type": "kanonak.org/transformations/Average", "source": {"type": "kanonak.org/transformations/VarRef", "varName": "tenths"}}},
       "env": { "tenths": [0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1] },
       "expected": "0.09999999999999999"
+    },
+    {
+      "id": "numeral-refused-empty",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": ""},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-word",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "abc"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-inf",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "INF"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-infinity",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "Infinity"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-nan",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "nan"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-underscore",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1_000"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-hexadecimal",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0x10"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-type-suffix",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1d"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-no-break-space",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "\u00a01"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-arabic-digit",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "\u0661"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-past-a-double",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e400"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-half-an-exponent",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-missing",
+      "description": "A DecimalLiteral with no value is refused by the kernel's own error",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-space-before",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": " 1"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-refused-line-end-after",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1\n"},
+      "expectError": true
+    },
+    {
+      "id": "numeral-accepted-exponent",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1.5e3"},
+      "expected": 1500
+    },
+    {
+      "id": "numeral-accepted-sign",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "+5"},
+      "expected": 5
+    },
+    {
+      "id": "numeral-accepted-no-whole-part",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": ".5"},
+      "expected": 0.5
+    },
+    {
+      "id": "numeral-accepted-no-fraction",
+      "description": "A numeral's text is digits with a sign, a point or an exponent, and nothing else. Each language's own reader takes more, and not the same more",
+      "expr": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "5."},
+      "expected": 5
+    },
+    {
+      "id": "integer-numeral-refused",
+      "description": "An IntegerLiteral's text is read as a DecimalLiteral's is",
+      "expr": {"type": "kanonak.org/transformations/IntegerLiteral", "integerLiteral": "1_000"},
+      "expectError": true
+    },
+    {
+      "id": "integer-numeral-with-a-fraction",
+      "description": "Every language has always taken a fraction as an IntegerLiteral's text, though xsd:integer has none",
+      "expr": {"type": "kanonak.org/transformations/IntegerLiteral", "integerLiteral": "1.5"},
+      "expected": 1.5
+    },
+    {
+      "id": "equals-zero-and-negative-zero",
+      "description": "0 and -0 are one number",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}, "compareRight": {"type": "kanonak.org/transformations/Negate", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}},
+      "expected": 1
+    },
+    {
+      "id": "contains-negative-zero",
+      "description": "Contains compares as Equals does, so 0 is found where a list holds -0",
+      "expr": {"type": "kanonak.org/transformations/Contains", "haystack": {"type": "kanonak.org/transformations/ListMap", "source": {"type": "kanonak.org/transformations/VarRef", "varName": "zeros"}, "loopVar": "it", "mapBody": {"type": "kanonak.org/transformations/Negate", "value": {"type": "kanonak.org/transformations/VarRef", "varName": "it"}}}, "needle": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "env": {"zeros": [0]},
+      "expected": 1
+    },
+    {
+      "id": "equals-composed-and-decomposed",
+      "description": "Text is equal where its characters are the same: an accented letter isn't the letter and its accent written apart, though they look alike",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "\u00e9"}, "compareRight": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "e\u0301"}},
+      "expected": 0
+    },
+    {
+      "id": "contains-composed-and-decomposed",
+      "description": "Text is equal where its characters are the same: an accented letter isn't the letter and its accent written apart, though they look alike",
+      "expr": {"type": "kanonak.org/transformations/Contains", "haystack": {"type": "kanonak.org/transformations/VarRef", "varName": "texts"}, "needle": {"type": "kanonak.org/transformations/StringLiteral", "stringLiteral": "e\u0301"}},
+      "env": {"texts": ["\u00e9"]},
+      "expected": 0
+    },
+    {
+      "id": "equals-refs-composed-and-decomposed",
+      "description": "Text is equal where its characters are the same: an accented letter isn't the letter and its accent written apart, though they look alike",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/transformations/UriLiteral", "refTo": "example.org/words/\u00e9"}, "compareRight": {"type": "kanonak.org/transformations/UriLiteral", "refTo": "example.org/words/e\u0301"}},
+      "expected": 0
+    },
+    {
+      "id": "exp-past-a-double",
+      "description": "Past a double's range a result is an infinity, as IEEE 754 has it, never an error",
+      "expr": {"type": "kanonak.org/transformations/GreaterThan", "compareLeft": {"type": "kanonak.org/math/Exp", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1000"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1.7976931348623157e308"}},
+      "expected": 1
+    },
+    {
+      "id": "power-past-a-double",
+      "description": "Past a double's range a result is an infinity, as IEEE 754 has it, never an error",
+      "expr": {"type": "kanonak.org/transformations/GreaterThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "10"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "400"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1.7976931348623157e308"}},
+      "expected": 1
+    },
+    {
+      "id": "power-past-a-double-negative",
+      "description": "A negative number to an odd power stays negative",
+      "expr": {"type": "kanonak.org/transformations/LessThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-10"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "401"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1.7976931348623157e308"}},
+      "expected": 1
+    },
+    {
+      "id": "power-zero-to-a-negative",
+      "description": "0 to a negative power is infinity",
+      "expr": {"type": "kanonak.org/transformations/GreaterThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1.7976931348623157e308"}},
+      "expected": 1
+    },
+    {
+      "id": "floor-of-infinity",
+      "description": "Floor leaves an infinity as it is",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Floor", "value": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}, "compareRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}},
+      "expected": 1
+    },
+    {
+      "id": "ceil-of-infinity",
+      "description": "Ceil leaves an infinity as it is",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Ceil", "value": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}, "compareRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}},
+      "expected": 1
+    },
+    {
+      "id": "equals-nan",
+      "description": "NaN, which only arithmetic past a double's range gives, equals nothing, itself included",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}, "compareRight": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}},
+      "expected": 0
+    },
+    {
+      "id": "power-negative-to-a-fraction-is-nan",
+      "description": "NaN, which only arithmetic past a double's range gives, equals nothing, itself included",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-8"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0.5"}}, "compareRight": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-8"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0.5"}}},
+      "expected": 0
+    },
+    {
+      "id": "sign-of-nan",
+      "description": "An operator given NaN gives NaN, which equals nothing: a language's own function may leave it out instead",
+      "expr": {"type": "kanonak.org/transformations/Contains", "haystack": {"type": "kanonak.org/transformations/ListMap", "source": {"type": "kanonak.org/transformations/VarRef", "varName": "signs"}, "loopVar": "it", "mapBody": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}, "needle": {"type": "kanonak.org/math/Sign", "value": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}}},
+      "env": {"signs": [1]},
+      "expected": 0
+    },
+    {
+      "id": "minimum-with-nan",
+      "description": "An operator given NaN gives NaN, which equals nothing: a language's own function may leave it out instead",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Minimum", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1"}, "arithRight": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1"}},
+      "expected": 0
+    },
+    {
+      "id": "maximum-with-nan",
+      "description": "An operator given NaN gives NaN, which equals nothing: a language's own function may leave it out instead",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Maximum", "arithLeft": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1"}},
+      "expected": 0
+    },
+    {
+      "id": "clip-with-nan",
+      "description": "An operator given NaN gives NaN, which equals nothing: a language's own function may leave it out instead",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Clip", "clipValue": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1"}, "clipLower": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}, "clipUpper": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1"}},
+      "expected": 0
+    },
+    {
+      "id": "median-with-nan",
+      "description": "An operator given NaN gives NaN, which equals nothing: a language's own function may leave it out instead",
+      "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/transformations/Median", "source": {"type": "kanonak.org/transformations/ListMap", "source": {"type": "kanonak.org/transformations/VarRef", "varName": "factors"}, "loopVar": "it", "mapBody": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/VarRef", "varName": "it"}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}}}, "compareRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}},
+      "env": {"factors": [1, 0, 2]},
+      "expected": 0
+    },
+    {
+      "id": "sqrt-of-nan",
+      "description": "Sqrt takes a number of 0 or more, which NaN isn't",
+      "expr": {"type": "kanonak.org/math/Sqrt", "value": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}},
+      "expectError": true
+    },
+    {
+      "id": "floor-keeps-negative-zero",
+      "description": "-0 is kept or not alike in every language, which a power of -1 shows: it takes 0 to infinity and -0 to negative infinity",
+      "expr": {"type": "kanonak.org/transformations/LessThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/math/Floor", "value": {"type": "kanonak.org/transformations/Negate", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "expected": 1
+    },
+    {
+      "id": "ceil-keeps-negative-zero",
+      "description": "-0 is kept or not alike in every language, which a power of -1 shows: it takes 0 to infinity and -0 to negative infinity",
+      "expr": {"type": "kanonak.org/transformations/LessThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/math/Ceil", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-0.5"}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "expected": 1
+    },
+    {
+      "id": "round-keeps-negative-zero",
+      "description": "-0 is kept or not alike in every language, which a power of -1 shows: it takes 0 to infinity and -0 to negative infinity",
+      "expr": {"type": "kanonak.org/transformations/LessThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-0.4"}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "expected": 1
+    },
+    {
+      "id": "minimum-keeps-negative-zero",
+      "description": "-0 is kept or not alike in every language, which a power of -1 shows: it takes 0 to infinity and -0 to negative infinity",
+      "expr": {"type": "kanonak.org/transformations/LessThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/math/Minimum", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}, "arithRight": {"type": "kanonak.org/transformations/Negate", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "expected": 1
+    },
+    {
+      "id": "sign-gives-zero",
+      "description": "-0 is kept or not alike in every language, which a power of -1 shows: it takes 0 to infinity and -0 to negative infinity",
+      "expr": {"type": "kanonak.org/transformations/GreaterThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/math/Sign", "value": {"type": "kanonak.org/transformations/Negate", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "expected": 1
+    },
+    {
+      "id": "maximum-gives-zero",
+      "description": "-0 is kept or not alike in every language, which a power of -1 shows: it takes 0 to infinity and -0 to negative infinity",
+      "expr": {"type": "kanonak.org/transformations/GreaterThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/math/Maximum", "arithLeft": {"type": "kanonak.org/transformations/Negate", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "expected": 1
+    },
+    {
+      "id": "round-gives-zero",
+      "description": "-0 is kept or not alike in every language, which a power of -1 shows: it takes 0 to infinity and -0 to negative infinity",
+      "expr": {"type": "kanonak.org/transformations/GreaterThan", "compareLeft": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/math/Round", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1"}}, "compareRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0"}},
+      "expected": 1
+    },
+    {
+      "id": "ln-of-the-least-number",
+      "description": "Below the least normal number, where Go's own logarithm on x86-64 leaves out a step",
+      "expr": {"type": "kanonak.org/math/Ln", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "5e-324"}},
+      "expected": -744.4400719213812,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "log10-below-the-least-normal-number",
+      "description": "Below the least normal number, where Go's own logarithm on x86-64 leaves out a step",
+      "expr": {"type": "kanonak.org/math/Log10", "value": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e-310"}},
+      "expected": -310,
+      "tolerance": 1e-09
+    },
+    {
+      "id": "power-of-the-least-number",
+      "description": "Go's own power takes the same logarithm. As a common logarithm, so the tolerance is of the result's size",
+      "expr": {"type": "kanonak.org/math/Log10", "value": {"type": "kanonak.org/math/Power", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "5e-324"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "0.25"}}},
+      "expected": -80.82655383577895,
+      "tolerance": 1e-9
+    },
+    {
+      "id": "and-of-a-text-that-is-no-expression",
+      "description": "An operand that is no node is the kernel's own error",
+      "expr": {"type": "kanonak.org/transformations/And", "operands": ["true"]},
+      "expectError": true
     }
   ]
 }

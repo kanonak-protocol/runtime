@@ -212,12 +212,21 @@ namespace Kanonak.Expression
             return a - b * Math.Floor(a / b);
         }
 
+        /// <summary>The lesser number, NaN where either is, and -0 below 0, which .NET Framework's own Math.Min doesn't promise.</summary>
+        static double Least(double a, double b)
+        {
+            if (a == 0 && b == 0) return 1 / a < 0 ? a : b;
+            return Math.Min(a, b);
+        }
+
+        static double Greatest(double a, double b) => -Least(-a, -b);
+
         static double RoundHalfAway(double a)
         {
             // Never by adding a half: that sum is itself rounded, to the next whole number for some values (runtime#121).
             double below = Math.Floor(Math.Abs(a));
             double rounded = Math.Abs(a) - below >= 0.5 ? below + 1 : below;
-            return a < 0 ? -rounded : rounded;
+            return a == 0 ? a : a < 0 ? -rounded : rounded;
         }
 
         /// <summary>Polymorphic tx.Equals: scalars by value, refs by URI identity, lists
@@ -236,14 +245,25 @@ namespace Kanonak.Expression
             throw Err(node.Type + " is missing operand '" + key + "'");
         }
 
+        /// <summary>A numeral's characters: what .NET's own reader takes beyond them, such as NaN or white space, differs
+        /// from the other languages'.</summary>
+        static bool IsNumeral(string text)
+        {
+            foreach (char c in text)
+            {
+                if ("0123456789+-.eE".IndexOf(c) < 0) return false;
+            }
+            return true;
+        }
+
         static double ToNumber(object v)
         {
             if (v is double d) return d;
             if (v is int i) return i;
             if (v is long l) return l;
-            if (v is string s && double.TryParse(s, System.Globalization.NumberStyles.Float,
-                System.Globalization.CultureInfo.InvariantCulture, out var p)) return p;
-            throw Err("not a number: " + v);
+            if (v is string s && IsNumeral(s) && double.TryParse(s, System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var p) && !double.IsInfinity(p)) return p;
+            throw Err("a numeric literal must be a finite number or its text, got " + v);
         }
 
         /// <summary>A literal node's value, or null when not a literal (the domain has no
@@ -424,7 +444,7 @@ namespace Kanonak.Expression
                 case MATH + "/Floor": return Math.Floor(x);
                 case MATH + "/Ceil": return Math.Ceiling(x);
                 case MATH + "/Round": return RoundHalfAway(x);
-                case MATH + "/Sign": return Math.Sign(x);
+                case MATH + "/Sign": return x > 0 ? 1.0 : x < 0 ? -1.0 : x + 0.0; // Math.Sign throws on NaN
                 default: throw Err("No unary primitive for " + typ);
             }
         }
@@ -439,8 +459,8 @@ namespace Kanonak.Expression
                 case TX + "/Divide": RequireDomain(b != 0, "Divide by zero"); return a / b;
                 case MATH + "/Power": return Math.Pow(a, b);
                 case MATH + "/Modulo": return FlooredMod(a, b);
-                case MATH + "/Minimum": return Math.Min(a, b);
-                case MATH + "/Maximum": return Math.Max(a, b);
+                case MATH + "/Minimum": return Least(a, b);
+                case MATH + "/Maximum": return Greatest(a, b);
                 default: throw Err("No arithmetic primitive for " + typ);
             }
         }
@@ -518,8 +538,10 @@ namespace Kanonak.Expression
                     var nums = new double[items.Count];
                     for (int i = 0; i < nums.Length; i++) nums[i] = RequireNum(items[i], "Median");
                     Array.Sort(nums);
+                    if (double.IsNaN(nums[0])) return double.NaN; // Sort puts a NaN first
                     int middle = nums.Length / 2;
-                    return nums.Length % 2 == 1 ? nums[middle] : (nums[middle - 1] + nums[middle]) / 2;
+                    // Adding 0 makes a -0 0, since where a sort puts one beside a 0 is each language's own.
+                    return nums.Length % 2 == 1 ? nums[middle] + 0.0 : (nums[middle - 1] + nums[middle]) / 2;
                 }
                 case TX + "/Join":
                 {
@@ -1352,7 +1374,7 @@ namespace Kanonak.Expression
                         double v = RequireNum(Go(Operand(node, a.A), ctx, resolve, options, frames), typ);
                         double lo = RequireNum(Go(Operand(node, a.B), ctx, resolve, options, frames), typ);
                         double hi = RequireNum(Go(Operand(node, a.C), ctx, resolve, options, frames), typ);
-                        return Math.Min(Math.Max(v, lo), hi);
+                        return Least(Greatest(v, lo), hi);
                     }
                 }
             }
@@ -1664,7 +1686,7 @@ namespace Kanonak.Expression
                         double v = RequireNum(tv.Value, typ);
                         double lo = RequireNum(tlo.Value, typ);
                         double hi = RequireNum(thi.Value, typ);
-                        return Parent(typ, Math.Min(Math.Max(v, lo), hi), tv, tlo, thi);
+                        return Parent(typ, Least(Greatest(v, lo), hi), tv, tlo, thi);
                     }
                 }
             }

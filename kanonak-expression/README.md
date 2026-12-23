@@ -94,7 +94,8 @@ side; variable binding, graph access, and domain-leaf semantics (the caller's
 
 The v1 traps, unchanged: **Round** half away from zero; **Modulo** floored,
 errors on zero; **Sign(0) = 0**; **Divide by zero**, **Ln/Log10 of ≤ 0**,
-**Sqrt of < 0** — explicit runtime errors, never `NaN`/`Inf`.
+**Sqrt of < 0** — explicit runtime errors, never `NaN`/`Inf`. Only these are:
+any other result past a double's range is an infinity or `NaN`, as below.
 
 The v2 extension splits by role:
 
@@ -123,10 +124,20 @@ additive **within** a version. **Every v1 vector passes unchanged under v2**
 — the conformance suite runs the v1 file through the v2 kernel as the
 regression gate.
 
-**Always-finite invariant.** Because every numeric domain violation raises
-rather than producing `NaN`/`Inf`, a number reaching a numeric primitive is
-always finite. Primitives therefore need not define behavior on `NaN`/`Inf` —
-those values are unreachable by construction.
+**Past a double's range**, arithmetic is IEEE 754's, alike in every language
+since 1.10.1. A result too large is an infinity (`1e200 * 1e200`, `Exp(1000)`,
+`Power(0, -1)`), never an error, and a result that has no value is `NaN` (an
+infinity less itself, `Power(-8, 0.5)`). So `Power(0, -1)` is an infinity though
+`1 / 0` is an error, and `Power(-8, 0.5)` is `NaN` though `Sqrt(-8)` is an
+error. `NaN` equals nothing, itself included,
+and every ordering of it is `0`. `Minimum`, `Maximum`, `Clip`, `Median` and
+`Sign` of a `NaN` are `NaN`, and `Sqrt`, `Ln` and `Log10` refuse it. `0` and
+`-0` are equal; `Sign` and `Median` give `0` for either.
+
+**Text is compared character by character**, in `Equals`, `Contains`,
+`StartsWith` and between references: `é` written as one character isn't equal
+to `e` and an accent written apart. A host that wants them equal normalizes
+first.
 
 ## Operators
 
@@ -161,6 +172,15 @@ range, reads it: a JSON `true` or `false`, or one of its lexical forms `"true"`,
 `null` or any other string, is a loud error naming what it holds (1.9.1). Before
 1.9.1 every such value folded to `0`, and `"1"` did too
 ([runtime#103](https://github.com/kanonak-protocol/runtime/issues/103)).
+
+An `IntegerLiteral`'s and a `DecimalLiteral`'s value is a number, or its text:
+digits with a sign, a point or an exponent, as in `"-1.5"`, `".5"` and `"1e5"`.
+Anything else is a loud error: a missing value, any other text, white space
+around a number included, and a number past a double's range, which would be
+lost without a word (1.10.1). Before 1.10.1 each language's own reader decided,
+so `" 1"`, `"1_000"`, `"0x10"`, `"INF"`, `"1d"` and `""` were each a number in
+some languages and an error in others
+([runtime#132](https://github.com/kanonak-protocol/runtime/issues/132)).
 
 List-family semantics are the SDK reference engine's, frozen as vectors:
 `Sum` on empty = 0; `Min`/`Max`/`Average`/`Median` on empty = loud error; `Count`

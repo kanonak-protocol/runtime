@@ -233,7 +233,10 @@ func signOf(x float64) float64 {
 	if x < 0 {
 		return -1
 	}
-	return 0
+	if x == 0 {
+		return 0
+	}
+	return x // NaN
 }
 
 func kindOf(v Value) string {
@@ -258,6 +261,23 @@ func requireNum(v Value, op string) float64 {
 	return n
 }
 
+// aboveSubnormal gives a logarithm of x. Go's own are wrong below the least normal number, so such an x is first made
+// 2^54 times as large.
+func aboveSubnormal(logarithm func(float64) float64, x float64) float64 {
+	if x < 0x1p-1022 {
+		return logarithm(x*0x1p54) - logarithm(0x1p54)
+	}
+	return logarithm(x)
+}
+
+// power is math.Pow, which takes a logarithm for a fraction's power, so it's wrong where aboveSubnormal says.
+func power(a, b float64) float64 {
+	if a > 0 && a < 0x1p-1022 && b != math.Trunc(b) {
+		return math.Pow(a*0x1p54, b) / math.Pow(0x1p54, b)
+	}
+	return math.Pow(a, b)
+}
+
 func unaryPrim(typ string, x float64) float64 {
 	switch typ {
 	case tx + "/Abs":
@@ -268,10 +288,10 @@ func unaryPrim(typ string, x float64) float64 {
 		return math.Exp(x)
 	case math_ + "/Ln":
 		requireDomain(x > 0, "Ln of a non-positive number")
-		return math.Log(x)
+		return aboveSubnormal(math.Log, x)
 	case math_ + "/Log10":
 		requireDomain(x > 0, "Log10 of a non-positive number")
-		return math.Log10(x)
+		return aboveSubnormal(math.Log10, x)
 	case math_ + "/Sqrt":
 		requireDomain(x >= 0, "Sqrt of a negative number")
 		return math.Sqrt(x)
@@ -300,7 +320,7 @@ func binaryArith(typ string, a, b float64) float64 {
 		requireDomain(b != 0, "Divide by zero")
 		return a / b
 	case math_ + "/Power":
-		return math.Pow(a, b)
+		return power(a, b)
 	case math_ + "/Modulo":
 		return flooredMod(a, b)
 	case math_ + "/Minimum":
@@ -352,13 +372,14 @@ func toNumber(v interface{}) float64 {
 	case int:
 		return float64(n)
 	case string:
+		// Only a numeral's characters: what Go's own reader takes beyond them, such as 1_000 or 0x1p3, differs from the
+		// other languages'.
 		f, err := strconv.ParseFloat(n, 64)
-		if err != nil {
-			raise("not a number: %v", v)
+		if err == nil && strings.Trim(n, "0123456789+-.eE") == "" {
+			return f
 		}
-		return f
 	}
-	raise("not a number: %v", v)
+	raise("a numeric literal must be a finite number or its text, got %v", v)
 	return 0
 }
 
@@ -518,9 +539,12 @@ func listFold(typ string, items []Value, node Node) Value {
 			nums = append(nums, requireNum(el, "Median"))
 		}
 		sort.Float64s(nums)
+		if math.IsNaN(nums[0]) { // sort puts a NaN first
+			return math.NaN()
+		}
 		middle := len(nums) / 2
 		if len(nums)%2 == 1 {
-			return nums[middle]
+			return nums[middle] + 0 // 0 for a -0, since where a sort puts one beside a 0 is each language's own
 		}
 		return (nums[middle-1] + nums[middle]) / 2
 	case tx + "/Join":
