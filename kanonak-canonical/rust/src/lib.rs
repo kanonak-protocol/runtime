@@ -215,11 +215,28 @@ fn canonical_ieee(raw: &str, single: bool, label: &str) -> Result<String, CanonE
     Ok(ecmascript_double_token(value))
 }
 
-/// ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number notation. `{:e}` gives the
-/// shortest round-tripping digits; only the notation is re-derived, plain while -6 < n <= 21.
+/// The shortest decimal that reads back as `d`, in scientific notation, and the even one of two equally near, as RFC
+/// 8785 requires. `{:e}` finds the length and rounds such a tie up, which a float widened to a double often is; a
+/// stated precision rounds it to even. Beside a power of two the nearest decimal of that length may not read back.
+fn shortest_scientific(d: f64) -> String {
+    let shortest = format!("{:e}", d);
+    let fraction = shortest
+        .split_once('e')
+        .and_then(|(mantissa, _)| mantissa.split_once('.'))
+        .map_or(0, |(_, fraction)| fraction.len());
+    let nearest = format!("{:.*e}", fraction, d);
+    if nearest.parse() == Ok(d) {
+        nearest
+    } else {
+        shortest
+    }
+}
+
+/// ECMAScript's Number::toString of a finite, non-zero double: RFC 8785's number notation, re-derived from the
+/// shortest digits, plain while -6 < n <= 21.
 fn ecmascript_double_token(d: f64) -> String {
     let sign = if d < 0.0 { "-" } else { "" };
-    let scientific = format!("{:e}", d.abs());
+    let scientific = shortest_scientific(d.abs());
     let (mantissa, exponent) = scientific
         .split_once('e')
         .expect("Rust's {:e} always writes an exponent");

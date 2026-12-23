@@ -7,21 +7,10 @@ const ODD_SPACE = /(?![\t\n\r ])[\p{Z}\p{Cc}\u200b\ufeff]/u;
 const TEXT_CARRIERS = ['string', 'anyURI', 'langString'];
 const FINAL_CONSONANT = /[\u11a8-\u11c2]/;
 
-/** Every float and double without its last digit, the only one a tie can change. */
-const withoutLastDigits = (kind, text) =>
-  kind === 'form'
-    ? text.replace(/("carrier":"(?:float|double)","value":"[^"e]*)\d((?:e[^"]*)?")/g, '$1#$2')
-    : text.replace(/\d(e.*)?$/, '#$1');
 const sameOnceComposed = (answer, most) =>
   answer.text !== undefined && most.text !== undefined && answer.text.normalize('NFC') === most.text.normalize('NFC');
 
 export const KNOWN = [
-  {
-    issue: 106,
-    explains: ({ port, input, answer, most }) =>
-      port === 'rust' && ['float', 'double', 'form'].includes(input.kind) && answer.text !== undefined && most.text !== undefined &&
-      withoutLastDigits(input.kind, answer.text) === withoutLastDigits(input.kind, most.text),
-  },
   {
     issue: 107,
     explains: ({ input, answer, most }) =>

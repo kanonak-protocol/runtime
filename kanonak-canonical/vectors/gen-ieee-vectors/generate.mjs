@@ -22,12 +22,18 @@ const doubles = {
   'dotnet-tostring-switch': ['123456789012345', '1e15', '1e-5'],
   'rust-display-never-exponent': ['1e300', '5e-324', '1.7976931348623157e308', '2.2250738585072014e-308'],
   'shortest-digits': ['0.1', '0.30000000000000004', '0.3333333333333333', '123.456', '9007199254740992', '9007199254740993'],
+  // Exactly halfway between two shortest decimals, where RFC 8785 takes the even digit (runtime#106). The first is
+  // from its Appendix B.
+  'tie-to-even': ['1424953923781206.25', '862085991945099.25', '862085991945099.75', '-862085991945099.25'],
+  // A power of two: the nearest decimal of the shortest length, ending in 1, doesn't read back.
+  'nearest-does-not-read-back': ['5.684341886080802e-14'],
   'lexical-shapes': ['.5', '5.', '+1.5', '1.50e+2'],
   'out-of-range': ['1e400', '-1e400'],
 };
 
 const floats = {
   'widened-not-float-shortest': ['1.1', '0.1', '3.14159'],
+  'tie-to-even': ['16.11', '64.7366', '999.9395', '-16.11'],
   'rounds-to-32-bits': ['16777217', '0.333333333333'],
   'float-extremes': ['3.4028234663852886e38', '1.17549435e-38', '1.401298464324817e-45'],
   'underflow-to-zero': ['1e-46'],
