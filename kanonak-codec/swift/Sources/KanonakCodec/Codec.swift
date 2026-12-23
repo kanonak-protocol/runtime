@@ -212,14 +212,14 @@ private func formatVersion(_ v: CoordinateVersion) -> String {
 /// may use terms this schema lacks), `[other-major]`, or `[other-minor-line]`
 /// (below 1.0.0 the minor is the incompatible line).
 func classFor(_ schema: CodecSchema, _ typeUri: String) -> Result<CodecClass, CodecError> {
-    if let exact = schema.classes[typeUri] { return .success(exact) }
+    if let exact = schema.classes.value(spelled: typeUri) { return .success(exact) }
     let unknown = CodecError("no schema for type \(typeUri) [unknown-type]")
     guard let written = versionedCoordinate(typeUri) else { return .failure(unknown) }
 
     var readable: (cls: CodecClass, version: CoordinateVersion)?
     var nearest: CoordinateVersion?
     for (uri, cls) in schema.classes {
-        guard let c = versionedCoordinate(uri), c.key == written.key else { continue }
+        guard let c = versionedCoordinate(uri), spelledAlike(c.key, written.key) else { continue }
         if isReadableBy(written.version, c.version) {
             if readable.map({ isNewer(c.version, than: $0.version) }) ?? true {
                 readable = (cls: cls, version: c.version)
@@ -255,7 +255,7 @@ private func incompatibleVersion(_ typeUri: String, _ w: CoordinateVersion, _ r:
 /// exists, say so (`[hash-needs-exact-version]`) rather than produce a
 /// different hash or the bare "no schema" error.
 private func hashClassFor(_ schema: CodecSchema, _ typeUri: String, _ what: String) throws -> CodecClass {
-    if let exact = schema.classes[typeUri] { return exact }
+    if let exact = schema.classes.value(spelled: typeUri) { return exact }
     if case .success(let cls) = classFor(schema, typeUri) {
         throw CodecError(
             "codec: cannot hash \(what) \(typeUri): this codec's schema has it at \(cls.typeUri), and a content "
@@ -311,8 +311,7 @@ private func typeMatches(members: [String], classUri: String, schema: CodecSchem
     }
     for member in members {
         guard case .success(let cls) = classFor(schema, member) else { continue }
-        if identityOf(cls.typeUri) == target { return true }
-        if let ancestors = cls.ancestors, ancestors.contains(where: { identityOf($0) == target }) {
+        if ([cls.typeUri] + (cls.ancestors ?? [])).contains(where: { identityOf($0).map { spelledAlike($0, target) } ?? false }) {
             return true
         }
     }
@@ -343,13 +342,13 @@ public struct EnumMemberMatch {
 public func enumMember(_ ref: String, schema: CodecSchema) -> EnumMemberMatch? {
     let enums = schema.enums ?? [:]
     for (enumType, e) in enums {
-        if let member = e.members[ref] { return EnumMemberMatch(enumType: enumType, uri: ref, member: member) }
+        if let member = e.members.value(spelled: ref) { return EnumMemberMatch(enumType: enumType, uri: ref, member: member) }
     }
     guard let written = versionedCoordinate(ref) else { return nil }
     var best: (match: EnumMemberMatch, version: CoordinateVersion)?
     for (enumType, e) in enums {
         for (uri, member) in e.members {
-            guard let c = versionedCoordinate(uri), c.key == written.key else { continue }
+            guard let c = versionedCoordinate(uri), spelledAlike(c.key, written.key) else { continue }
             guard isReadableBy(written.version, c.version) else { continue }
             if best.map({ isNewer(c.version, than: $0.version) }) ?? true {
                 best = (match: EnumMemberMatch(enumType: enumType, uri: uri, member: member), version: c.version)
@@ -392,7 +391,7 @@ func validatedTypes(_ m: [String: Any], where context: String) throws -> [String
             + "only $type (a second encoding of the same content would be hash-ambiguous)")
     }
     for i in 1..<types.count {
-        if types[i - 1] == types[i] {
+        if spelledAlike(types[i - 1], types[i]) {
             throw CodecError("codec: \(context): $types carries duplicate member \(types[i])")
         }
         if utf8OrderedAfter(types[i - 1], types[i]) {
@@ -402,8 +401,18 @@ func validatedTypes(_ m: [String: Any], where context: String) throws -> [String
         }
     }
     let primary = m["$type"] as? String ?? ""
-    if !primary.isEmpty, types.contains(primary) { return types }
+    if !primary.isEmpty, types.contains(where: { spelledAlike($0, primary) }) { return types }
     throw CodecError("codec: \(context): $type (\"\(primary)\") must be present and a member of $types")
+}
+
+/// Whether two texts are the same characters. Swift's `==` also calls `é` and `e` with an accent after it equal.
+func spelledAlike(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
+
+extension Dictionary where Key == String {
+    /// The value whose key is spelled as `name` is.
+    func value(spelled name: String) -> Value? {
+        index(forKey: name).flatMap { spelledAlike(self[$0].key, name) ? self[$0].value : nil }
+    }
 }
 
 private func utf8OrderedAfter(_ a: String, _ b: String) -> Bool {
@@ -461,7 +470,7 @@ func assertReferenceValues(_ value: Any, where context: String) throws {
 }
 
 private func assertNamedReference(_ uri: String, where context: String) throws {
-    if uri.contains("#") {
+    if uri.unicodeScalars.contains("#") {
         throw CodecError(
             "codec: \(context): reference value '\(uri)' contains a URI fragment. A reference addresses a named "
             + "resource (publisher/package[@version]/name); fragments are a navigation convention, not "
@@ -605,7 +614,7 @@ private func fieldStatements(_ source: [String: Any], _ cls: CodecClass, _ schem
 
     for (key, raw) in source {
         if envelopeKeys.contains(key) || raw is NSNull { continue }
-        guard let prop = cls.props[key] else {
+        guard let prop = cls.props.value(spelled: key) else {
             throw undeclaredStatement(cls, "\"\(key)\"")
         }
         if let list = raw as? [Any] {
@@ -746,7 +755,7 @@ func deserializeNode(_ jsonObj: [String: Any], schema: CodecSchema) throws -> [S
     var extra: [String: Any] = [:]
     for (key, val) in jsonObj {
         if key == "$type" { continue }
-        if key.hasPrefix("$") || cls.props[key] != nil {
+        if key.unicodeScalars.first == "$" || cls.props.value(spelled: key) != nil {
             node[key] = val
         } else {
             extra[key] = val

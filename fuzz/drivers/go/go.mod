@@ -2,7 +2,7 @@ module github.com/kanonak-protocol/runtime/fuzz/drivers/go
 
 go 1.26.0
 
-require github.com/kanonak-protocol/runtime/kanonak-canonical/go v1.3.2
+require github.com/kanonak-protocol/runtime/kanonak-canonical/go v1.3.3
 
 require (
 	github.com/kanonak-protocol/runtime/kanonak-expression/go v1.0.0

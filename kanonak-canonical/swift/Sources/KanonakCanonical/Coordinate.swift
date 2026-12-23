@@ -59,20 +59,36 @@ public struct PackageCoordinate: Equatable {
     }
 }
 
-/// Exactly `0` or a digit run with no leading zero — one version part.
-private func isVersionPart(_ s: Substring) -> Bool {
-    guard !s.isEmpty, s.allSatisfy({ ("0"..."9").contains($0) }) else { return false }
-    return s.count == 1 || s.first != "0"
+// An address is read by Unicode scalar, never by Character: a separator with a combining mark after it is one Character
+// of its own, which no comparison with the separator finds.
+private extension StringProtocol {
+    func parts(by separator: Unicode.Scalar) -> [Substring] {
+        String(self).unicodeScalars.split(separator: separator, omittingEmptySubsequences: false).map(Substring.init)
+    }
+
+    func has(_ scalar: Unicode.Scalar) -> Bool { unicodeScalars.contains(scalar) }
+
+    /// What stands before the first `scalar` and after it, or nil where there is none.
+    func cut(at scalar: Unicode.Scalar) -> (before: String, after: String)? {
+        guard let at = unicodeScalars.firstIndex(of: scalar) else { return nil }
+        return (String(self[..<at]), String(self[unicodeScalars.index(after: at)...]))
+    }
 }
 
-/// `major.minor.patch`, each part an `isVersionPart`, or nil.
-private func parseVersion(_ text: Substring) -> CoordinateVersion? {
-    let parts = text.split(separator: ".", omittingEmptySubsequences: false)
-    guard parts.count == 3, parts.allSatisfy(isVersionPart) else { return nil }
-    return CoordinateVersion(major: Int(parts[0])!, minor: Int(parts[1])!, patch: Int(parts[2])!)
+/// The number of one version part, exactly `0` or a digit run with no leading zero, or nil.
+private func versionPart(_ s: Substring) -> Int? {
+    guard s.utf8.allSatisfy({ (UInt8(ascii: "0")...UInt8(ascii: "9")).contains($0) }) else { return nil }
+    return s.utf8.count > 1 && s.utf8.first == UInt8(ascii: "0") ? nil : Int(s)
 }
 
-private func versionReason(_ text: Substring) -> String {
+/// `major.minor.patch`, each part a `versionPart`, or nil.
+private func parseVersion(_ text: String) -> CoordinateVersion? {
+    let parts = text.parts(by: ".").map(versionPart)
+    guard parts.count == 3, let major = parts[0], let minor = parts[1], let patch = parts[2] else { return nil }
+    return CoordinateVersion(major: major, minor: minor, patch: patch)
+}
+
+private func versionReason(_ text: String) -> String {
     "version '\(text)' is not exactly major.minor.patch (digits, no leading zeros)"
 }
 
@@ -89,11 +105,11 @@ public func parseCoordinate(_ uri: String) throws -> Coordinate {
     if uri.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) }) {
         throw invalid(uri, "whitespace is not allowed")
     }
-    if uri.contains("#") {
+    if uri.has("#") {
         throw invalid(uri, "'#' is reserved for embedded resources")
     }
 
-    let segments = uri.split(separator: "/", omittingEmptySubsequences: false)
+    let segments = uri.parts(by: "/")
     guard segments.count == 3 else {
         throw invalid(uri, "expected exactly 3 '/'-separated segments, got \(segments.count)")
     }
@@ -103,18 +119,15 @@ public func parseCoordinate(_ uri: String) throws -> Coordinate {
     if publisher.isEmpty || middle.isEmpty || name.isEmpty {
         throw invalid(uri, "empty segment")
     }
-    if publisher.contains("@") || name.contains("@") {
+    if publisher.has("@") || name.has("@") {
         throw invalid(uri, "'@' is only valid after the package name")
     }
 
-    guard let at = middle.firstIndex(of: "@") else {
+    guard let (pkg, versionPart) = middle.cut(at: "@") else {
         return Coordinate(publisher: publisher, package: middle, name: name)
     }
-
-    let pkg = String(middle[..<at])
-    let versionPart = middle[middle.index(after: at)...]
     if pkg.isEmpty { throw invalid(uri, "empty package name before @") }
-    if versionPart.contains("@") { throw invalid(uri, "more than one '@'") }
+    if versionPart.has("@") { throw invalid(uri, "more than one '@'") }
 
     guard let version = parseVersion(versionPart) else {
         throw invalid(uri, versionReason(versionPart))
@@ -136,11 +149,11 @@ public func parsePackageCoordinate(_ coordinate: String) throws -> PackageCoordi
     if coordinate.unicodeScalars.contains(where: { CharacterSet.whitespacesAndNewlines.contains($0) }) {
         throw invalidPackage(coordinate, "whitespace is not allowed")
     }
-    if coordinate.contains("#") {
+    if coordinate.has("#") {
         throw invalidPackage(coordinate, "'#' is reserved for embedded resources")
     }
 
-    let segments = coordinate.split(separator: "/", omittingEmptySubsequences: false)
+    let segments = coordinate.parts(by: "/")
     guard segments.count == 2 else {
         throw invalidPackage(coordinate, "expected exactly 2 '/'-separated segments, got \(segments.count)")
     }
@@ -149,17 +162,15 @@ public func parsePackageCoordinate(_ coordinate: String) throws -> PackageCoordi
     if publisher.isEmpty || middle.isEmpty {
         throw invalidPackage(coordinate, "empty segment")
     }
-    if publisher.contains("@") {
+    if publisher.has("@") {
         throw invalidPackage(coordinate, "'@' is only valid after the package name")
     }
 
-    guard let at = middle.firstIndex(of: "@") else {
+    guard let (pkg, versionPart) = middle.cut(at: "@") else {
         throw invalidPackage(coordinate, "no version: a package coordinate states one")
     }
-    let pkg = String(middle[..<at])
-    let versionPart = middle[middle.index(after: at)...]
     if pkg.isEmpty { throw invalidPackage(coordinate, "empty package name before @") }
-    if versionPart.contains("@") { throw invalidPackage(coordinate, "more than one '@'") }
+    if versionPart.has("@") { throw invalidPackage(coordinate, "more than one '@'") }
 
     guard let version = parseVersion(versionPart) else {
         throw invalidPackage(coordinate, versionReason(versionPart))
@@ -200,11 +211,11 @@ public func displayName(_ uri: String) -> String {
 /// middle segment discarded WITHOUT validating it (the part before the `@`
 /// must be non-empty). Returns nil for anything else — never throws.
 public func lenientVersionlessKey(_ uri: String) -> String? {
-    let segments = uri.split(separator: "/", omittingEmptySubsequences: false)
+    let segments = uri.parts(by: "/")
     guard segments.count == 3 else { return nil }
     let publisher = segments[0], middle = segments[1], name = segments[2]
     if publisher.isEmpty || middle.isEmpty || name.isEmpty { return nil }
-    let pkg = middle[..<(middle.firstIndex(of: "@") ?? middle.endIndex)]
+    let pkg = middle.cut(at: "@")?.before ?? String(middle)
     if pkg.isEmpty { return nil }
     return "\(publisher)/\(pkg)/\(name)"
 }
