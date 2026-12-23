@@ -75,11 +75,14 @@ namespace Kanonak.Canonical
             if (parts.Length != 3
                 || !VersionPartRe.IsMatch(parts[0])
                 || !VersionPartRe.IsMatch(parts[1])
-                || !VersionPartRe.IsMatch(parts[2]))
+                || !VersionPartRe.IsMatch(parts[2])
+                || !int.TryParse(parts[0], out int major)
+                || !int.TryParse(parts[1], out int minor)
+                || !int.TryParse(parts[2], out int patch))
             {
                 return null;
             }
-            return new CoordinateVersion(int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]));
+            return new CoordinateVersion(major, minor, patch);
         }
 
         internal static string VersionReason(string text) =>

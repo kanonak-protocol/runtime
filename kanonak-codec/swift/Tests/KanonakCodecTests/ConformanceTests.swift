@@ -762,6 +762,18 @@ final class JSONFormBindingTests: XCTestCase {
         }
     }
 
+    // Swift's `==` calls these two names equal, so a dictionary holds one of them.
+    func testTwoNamesADictionaryCannotTellApartAreRefused() throws {
+        XCTAssertThrowsError(try parseJSON("{\"caf\u{e9}\": 1, \"cafe\u{301}\": 2}"))
+        XCTAssertEqual((try parseJSON("{\"caf\u{e9}\": 1, \"caf\u{e9}\": 2}") as? [String: Any])?.count, 1)
+    }
+
+    func testTypesAreComparedCharacterByCharacter() throws {
+        let types = ["example.com/cafes@1.0.0/Cafe\u{301}", "example.com/cafes@1.0.0/Caf\u{e9}"]
+        XCTAssertEqual(try validatedTypes(["$type": types[0], "$types": types], where: "test")?.count, 2)
+        XCTAssertThrowsError(try validatedTypes(["$type": types[0], "$types": ["example.com/a@1.0.0/B", types[1]]], where: "test"))
+    }
+
     func testANumberIsReadExactly() throws {
         for json in ["1.0000000000000000001", "1.00000000000000000000000000001", "1e-500"] {
             expectRefusal("integer-number-not-whole \(json)", ours: true) {

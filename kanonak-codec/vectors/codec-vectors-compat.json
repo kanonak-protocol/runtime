@@ -134,6 +134,23 @@
         }
       },
       "labelPredicate": "kanonak.org/core-rdf@1.1.0/label"
+    },
+    "accented": {
+      "typePredicate": "kanonak.org/core-rdf@1.1.0/type",
+      "labelPredicate": "kanonak.org/core-rdf@1.1.0/label",
+      "packageTypeUri": "kanonak.org/core-kanonak@2.2.0/Package",
+      "classes": {
+        "example.com/cafes@1.0.0/Cafe": {
+          "typeUri": "example.com/cafes@1.0.0/Cafe",
+          "props": {
+            "caf\u00e9": {
+              "predicate": "example.com/cafes@1.0.0/caf\u00e9",
+              "kind": "datatype",
+              "datatype": "kanonak.org/core-xsd/string"
+            }
+          }
+        }
+      }
     }
   },
   "deserializeCases": [
@@ -326,6 +343,38 @@
       },
       "why": "below 1.0.0 a different minor is a different line",
       "expectError": "other-minor-line"
+    },
+    {
+      "id": "mark-after-dollar",
+      "schema": "five-one",
+      "input": {
+        "$type": "example.com/vocab@5.1.0/Application",
+        "$id": "data.example/apps@1.0.0/a1",
+        "$\u0301x": "a"
+      },
+      "why": "a name starts with $ whatever follows it, so it belongs to the envelope and never lands in $extra",
+      "expected": {
+        "$type": "example.com/vocab@5.1.0/Application",
+        "$id": "data.example/apps@1.0.0/a1",
+        "$\u0301x": "a"
+      }
+    },
+    {
+      "id": "name-spelled-another-way",
+      "schema": "accented",
+      "input": {
+        "$type": "example.com/cafes@1.0.0/Cafe",
+        "$id": "data.example/cafes@1.0.0/c1",
+        "cafe\u0301": "a"
+      },
+      "why": "names are compared character by character: this one writes its accent apart, where the class has one letter",
+      "expected": {
+        "$type": "example.com/cafes@1.0.0/Cafe",
+        "$id": "data.example/cafes@1.0.0/c1",
+        "$extra": {
+          "cafe\u0301": "a"
+        }
+      }
     }
   ],
   "typeMatchesCases": [
@@ -750,6 +799,19 @@
       ],
       "why": "only a missing $type means the range, and an empty one names no class (runtime#138)",
       "expectError": "unknown-type"
+    },
+    {
+      "id": "name-spelled-another-way-cannot-hash",
+      "schema": "accented",
+      "nodes": [
+        {
+          "$type": "example.com/cafes@1.0.0/Cafe",
+          "$id": "data.example/cafes@1.0.0/c1",
+          "cafe\u0301": "a"
+        }
+      ],
+      "why": "the class declares no such name",
+      "expectError": "hash-undeclared-statement"
     }
   ]
 }

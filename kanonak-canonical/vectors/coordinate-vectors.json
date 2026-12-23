@@ -220,6 +220,30 @@
       "id": "fragment-only",
       "input": "example.org/pkg/Name#",
       "expectError": true
+    },
+    {
+      "id": "mark-after-slash",
+      "input": "example.org/pkg@1.0.0/\u0301Name",
+      "expected": {
+        "publisher": "example.org",
+        "package": "pkg",
+        "name": "\u0301Name",
+        "version": {
+          "major": 1,
+          "minor": 0,
+          "patch": 0
+        }
+      }
+    },
+    {
+      "id": "mark-after-at",
+      "input": "example.org/pkg@\u03011.0.0/Name",
+      "expectError": true
+    },
+    {
+      "id": "mark-after-fragment-sign",
+      "input": "example.org/pkg/Name#\u0301part",
+      "expectError": true
     }
   ],
   "packageParseVectors": [
@@ -402,6 +426,24 @@
       "id": "fragment",
       "input": "example.org/pkg@1.0.0#embedded",
       "expectError": true
+    },
+    {
+      "id": "mark-after-slash",
+      "input": "example.org/\u0301pkg@1.0.0",
+      "expected": {
+        "publisher": "example.org",
+        "package": "\u0301pkg",
+        "version": {
+          "major": 1,
+          "minor": 0,
+          "patch": 0
+        }
+      }
+    },
+    {
+      "id": "mark-after-at",
+      "input": "example.org/pkg@\u03011.0.0",
+      "expectError": true
     }
   ],
   "lenientKeyVectors": [
@@ -474,6 +516,16 @@
       "id": "lenient-empty-publisher",
       "input": "/pkg/Name",
       "expected": null
+    },
+    {
+      "id": "lenient-mark-after-at",
+      "input": "example.org/pkg@\u03011/Name",
+      "expected": "example.org/pkg/Name"
+    },
+    {
+      "id": "lenient-mark-after-slash",
+      "input": "example.org/\u0301pkg/Name",
+      "expected": "example.org/\u0301pkg/Name"
     }
   ],
   "displayNameVectors": [
@@ -641,6 +693,11 @@
       "id": "display-version-garbage-verbatim",
       "input": "example.org/pkg@garbage/Name",
       "expected": "example.org/pkg@garbage/Name"
+    },
+    {
+      "id": "display-mark-after-slash",
+      "input": "example.org/pkg@1.0.0/\u0301Name",
+      "expected": "\u0301Name"
     }
   ],
   "readableVectors": [
