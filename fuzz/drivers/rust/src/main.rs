@@ -2,7 +2,12 @@ use kanonak_canonical::{
     canonical_form, canonical_hash, canonical_scalar_lexical, carrier_of, CanonError, Carrier, Package, Statement,
     Subject, Value,
 };
-use kanonak_expression::{ExpressionError, MatchesPattern};
+use kanonak_expression::{
+    align, evaluate_with_options, explain, ClosureTable, EvalOptions, EvalValue, ExpressionError, MatchesPattern,
+    TraceNode,
+};
+use serde_json::{Map, Value as Json};
+use std::collections::HashMap;
 use std::panic::catch_unwind;
 
 fn text(token: &str) -> String {
@@ -34,6 +39,39 @@ impl Reader<'_> {
 
     fn statements(&mut self) -> Vec<Statement> {
         self.many(|r| Statement { predicate: text(r.token()), value: r.value() })
+    }
+
+    fn text(&mut self) -> String {
+        text(self.token())
+    }
+
+    fn term(&mut self) -> Json {
+        let token = self.token().to_owned();
+        match &token[..1] {
+            "x" => Json::from(text(&token)),
+            "d" => Json::from(double(&token)),
+            "t" => Json::from(true),
+            "f" => Json::from(false),
+            "l" => Json::from(self.many(Self::term)),
+            "n" => {
+                let kind = Json::from(self.text());
+                let mut node: Map<String, Json> = self.many(|r| (r.text(), r.term())).into_iter().collect();
+                node.insert("type".to_owned(), kind);
+                Json::from(node)
+            }
+            _ => panic!("no term starts with {token}"),
+        }
+    }
+
+    fn bound(&mut self) -> EvalValue {
+        let token = self.token().to_owned();
+        match &token[..1] {
+            "x" => EvalValue::Str(text(&token)),
+            "d" => EvalValue::Num(double(&token)),
+            "l" => EvalValue::List(self.many(Self::bound)),
+            "r" => EvalValue::Ref(self.text()),
+            _ => panic!("no value starts with {token}"),
+        }
     }
 
     fn value(&mut self) -> Value {
@@ -75,6 +113,82 @@ impl From<ExpressionError> for Refused {
     }
 }
 
+fn double(token: &str) -> f64 {
+    f64::from_bits(u64::from_str_radix(&token[1..], 16).unwrap())
+}
+
+fn hexed(value: &str) -> String {
+    encode(value).replacen('=', "x", 1)
+}
+
+fn written(value: &EvalValue) -> String {
+    match value {
+        EvalValue::Num(number) if number.is_nan() => "nan".to_owned(),
+        EvalValue::Num(number) => format!("d{:016x}", number.to_bits()),
+        EvalValue::Str(string) => hexed(string),
+        EvalValue::Ref(uri) => format!("r {}", hexed(uri)),
+        EvalValue::List(items) => {
+            let count = items.len();
+            let items: String = items.iter().map(|item| format!(" {}", written(item))).collect();
+            format!("l {count}{items}")
+        }
+    }
+}
+
+fn traced(trace: &TraceNode) -> String {
+    let reference = |uri: &Option<String>| uri.as_deref().map_or("-".to_owned(), hexed);
+    let children: String = trace.children.iter().map(|child| format!(" {}", traced(child))).collect();
+    format!(
+        "{} {} {} {} {}{children}",
+        hexed(&trace.typ),
+        written(&trace.value),
+        reference(&trace.left_ref),
+        reference(&trace.right_ref),
+        trace.children.len()
+    )
+}
+
+const VARIABLE: &str = "kanonak.org/transformations/VarRef";
+const SAME: &str = "example.org/host/Same";
+type Bound = HashMap<String, EvalValue>;
+
+fn variable(node: &Json, bound: &Bound) -> Result<EvalValue, ExpressionError> {
+    let name = node["varName"].as_str().filter(|_| node["type"] == VARIABLE);
+    name.and_then(|name| bound.get(name)).cloned().ok_or_else(|| ExpressionError("the host has no such leaf".to_owned()))
+}
+
+fn evaluated(reader: &mut Reader) -> Result<String, Refused> {
+    let mut bound: Bound = reader.many(|r| (r.text(), r.bound())).into_iter().collect();
+    let closures: ClosureTable = reader
+        .many(|r| (r.text(), r.many(|r| (r.text(), r.many(Reader::text))).into_iter().collect()))
+        .into_iter()
+        .collect();
+    let tree = reader.term();
+    let resolve = |node: &Json,
+                   bound: &mut Bound,
+                   again: &mut dyn FnMut(&Json, &mut Bound) -> Result<EvalValue, ExpressionError>| {
+        if node["type"] != SAME {
+            return variable(node, bound);
+        }
+        match &node["of"] {
+            of @ Json::Object(_) => again(of, bound),
+            _ => Err(ExpressionError("Same is missing of".to_owned())),
+        }
+    };
+    let resolve_ref = |node: &Json, bound: &mut Bound| match variable(node, bound)? {
+        EvalValue::Ref(uri) => Ok(uri),
+        _ => Err(ExpressionError("the variable is no reference".to_owned())),
+    };
+    let options = EvalOptions { closures: Some(&closures), resolve_ref: Some(&resolve_ref) };
+    let value = evaluate_with_options(&tree, &mut bound, &resolve, &options);
+    let trace = explain(&tree, &mut bound, &resolve, Some(&options));
+    assert_eq!(value.is_err(), trace.is_err(), "evaluate and explain disagree");
+    let trace = trace?;
+    assert_eq!(written(&value?), written(&trace.value), "evaluate and explain disagree");
+    align(&tree, &trace).expect("a trace aligns with its own expression");
+    Ok(encode(&traced(&trace)))
+}
+
 fn result(line: &str) -> Result<String, Refused> {
     let mut reader = Reader { tokens: line.split(' ') };
     match reader.token() {
@@ -87,6 +201,7 @@ fn result(line: &str) -> Result<String, Refused> {
             let answers = reader.many(|r| if pattern.is_match(&text(r.token())) { "1" } else { "0" });
             return Ok(encode(&answers.concat()));
         }
+        "evaluate" | "near" => return evaluated(&mut reader),
         _ => {}
     }
     let subjects = reader.many(|r| Subject { uri: text(r.token()), statements: r.statements() });
