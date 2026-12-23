@@ -17,6 +17,17 @@ import java.util.regex.Pattern;
 public final class Datatypes {
     private Datatypes() {}
 
+    /** All that XML Schema counts as whitespace. */
+    private static final String XML_WHITESPACE = "\t\n\r ";
+
+    private static String trimmed(String raw) {
+        int start = 0;
+        int end = raw.length();
+        while (start < end && XML_WHITESPACE.indexOf(raw.charAt(start)) >= 0) start++;
+        while (end > start && XML_WHITESPACE.indexOf(raw.charAt(end - 1)) >= 0) end--;
+        return raw.substring(start, end);
+    }
+
     private static final Pattern INTEGER = Pattern.compile("^[+-]?\\d+$");
     private static final Pattern DECIMAL = Pattern.compile("^([+-]?)(\\d*)(?:\\.(\\d*))?$");
     private static final Pattern IEEE = Pattern.compile("^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$");
@@ -27,7 +38,7 @@ public final class Datatypes {
     private static final Pattern TIME = Pattern.compile("^(\\d{2}):(\\d{2}):(\\d{2})(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})?$");
 
     public static String canonicalInteger(String raw) {
-        String t = raw.trim();
+        String t = trimmed(raw);
         if (!INTEGER.matcher(t).matches())
             throw new IllegalArgumentException("canonicalInteger: '" + raw + "' invalid");
         String sign = "", digits = t;
@@ -40,7 +51,7 @@ public final class Datatypes {
     }
 
     public static String canonicalDecimal(String raw) {
-        String t = raw.trim();
+        String t = trimmed(raw);
         Matcher m = DECIMAL.matcher(t);
         String intRaw = "", fracRaw = "";
         boolean ok = m.matches();
@@ -60,7 +71,7 @@ public final class Datatypes {
     }
 
     private static String canonicalIeee(String raw, boolean single, String label) {
-        String t = raw.trim();
+        String t = trimmed(raw);
         if (t.equals("NaN")) return "NaN";
         if (t.equals("INF")) return "INF";
         if (t.equals("-INF")) return "-INF";
@@ -127,7 +138,7 @@ public final class Datatypes {
     public static String canonicalFloat(String raw) { return canonicalIeee(raw, true, "Float"); }
 
     public static String canonicalBoolean(String raw) {
-        String t = raw.trim();
+        String t = trimmed(raw);
         if (t.equals("true") || t.equals("1")) return "true";
         if (t.equals("false") || t.equals("0")) return "false";
         throw new IllegalArgumentException("canonicalBoolean: '" + raw + "' invalid");
@@ -138,7 +149,7 @@ public final class Datatypes {
     }
 
     public static String canonicalLanguageTag(String tag) {
-        String[] subs = tag.trim().split("-", -1);
+        String[] subs = trimmed(tag).split("-", -1);
         if (subs.length == 0 || subs[0].isEmpty())
             throw new IllegalArgumentException("canonicalLanguageTag: '" + tag + "' invalid");
         StringBuilder out = new StringBuilder();
@@ -155,14 +166,14 @@ public final class Datatypes {
     }
 
     public static String canonicalHexBinary(String raw) {
-        String t = raw.trim();
+        String t = trimmed(raw);
         if (!HEX.matcher(t).matches())
             throw new IllegalArgumentException("canonicalHexBinary: '" + raw + "' invalid");
         return t.toUpperCase();
     }
 
     public static String canonicalBase64(String raw) {
-        String stripped = raw.replaceAll("\\s+", "");
+        String stripped = raw.replaceAll("[\t\n\r ]+", "");
         if (!BASE64.matcher(stripped).matches() || stripped.length() % 4 != 0)
             throw new IllegalArgumentException("canonicalBase64: '" + raw + "' invalid");
         byte[] bytes = Base64.getDecoder().decode(stripped);
@@ -175,7 +186,7 @@ public final class Datatypes {
 
     public static String canonicalDateTime(String raw) {
         String what = "canonicalDateTime";
-        Matcher m = DATE_TIME.matcher(raw.trim());
+        Matcher m = DATE_TIME.matcher(trimmed(raw));
         if (!m.matches())
             throw new IllegalArgumentException(what + ": '" + raw + "' invalid");
         String fraction = canonicalFraction(m.group(7));
@@ -197,7 +208,7 @@ public final class Datatypes {
 
     public static String canonicalDate(String raw) {
         String what = "canonicalDate";
-        Matcher m = DATE.matcher(raw.trim());
+        Matcher m = DATE.matcher(trimmed(raw));
         if (!m.matches())
             throw new IllegalArgumentException(what + ": '" + raw + "' invalid");
         Civil civil = civilOf(m.group(1), m.group(2), m.group(3), what, raw);
@@ -207,7 +218,7 @@ public final class Datatypes {
 
     public static String canonicalTime(String raw) {
         String what = "canonicalTime";
-        Matcher m = TIME.matcher(raw.trim());
+        Matcher m = TIME.matcher(trimmed(raw));
         if (!m.matches())
             throw new IllegalArgumentException(what + ": '" + raw + "' invalid");
         String fraction = canonicalFraction(m.group(4));

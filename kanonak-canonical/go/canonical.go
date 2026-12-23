@@ -86,11 +86,14 @@ var (
 	dateTimeRe = regexp.MustCompile(`^(-?\d{4,})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?$`)
 	dateRe     = regexp.MustCompile(`^(-?\d{4,})-(\d{2})-(\d{2})(Z|[+-]\d{2}:\d{2})?$`)
 	timeRe     = regexp.MustCompile(`^(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?$`)
-	wsRe       = regexp.MustCompile(`\s+`)
+	wsRe       = regexp.MustCompile(`[\t\n\r ]+`)
 )
 
+// xmlWhitespace is all that XML Schema counts as whitespace.
+const xmlWhitespace = "\t\n\r "
+
 func CanonicalInteger(raw string) (string, error) {
-	t := strings.TrimSpace(raw)
+	t := strings.Trim(raw, xmlWhitespace)
 	if !integerRe.MatchString(t) {
 		return "", fmt.Errorf("canonicalInteger: %q invalid", raw)
 	}
@@ -112,7 +115,7 @@ func CanonicalInteger(raw string) (string, error) {
 }
 
 func CanonicalDecimal(raw string) (string, error) {
-	t := strings.TrimSpace(raw)
+	t := strings.Trim(raw, xmlWhitespace)
 	m := decimalRe.FindStringSubmatch(t)
 	if m == nil || (m[2] == "" && m[3] == "") {
 		return "", fmt.Errorf("canonicalDecimal: %q invalid", raw)
@@ -137,7 +140,7 @@ func CanonicalDecimal(raw string) (string, error) {
 }
 
 func canonicalIeee(raw string, single bool, label string) (string, error) {
-	t := strings.TrimSpace(raw)
+	t := strings.Trim(raw, xmlWhitespace)
 	switch t {
 	case "NaN":
 		return "NaN", nil
@@ -215,7 +218,7 @@ func CanonicalDouble(raw string) (string, error) { return canonicalIeee(raw, fal
 func CanonicalFloat(raw string) (string, error)  { return canonicalIeee(raw, true, "Float") }
 
 func CanonicalBoolean(raw string) (string, error) {
-	switch strings.TrimSpace(raw) {
+	switch strings.Trim(raw, xmlWhitespace) {
 	case "true", "1":
 		return "true", nil
 	case "false", "0":
@@ -227,7 +230,7 @@ func CanonicalBoolean(raw string) (string, error) {
 func CanonicalString(raw string) string { return norm.NFC.String(raw) }
 
 func CanonicalLanguageTag(tag string) (string, error) {
-	subs := strings.Split(strings.TrimSpace(tag), "-")
+	subs := strings.Split(strings.Trim(tag, xmlWhitespace), "-")
 	if len(subs) == 0 || subs[0] == "" {
 		return "", fmt.Errorf("canonicalLanguageTag: %q invalid", tag)
 	}
@@ -256,7 +259,7 @@ func isAlpha(s string) bool {
 }
 
 func CanonicalHexBinary(raw string) (string, error) {
-	t := strings.TrimSpace(raw)
+	t := strings.Trim(raw, xmlWhitespace)
 	if !hexRe.MatchString(t) {
 		return "", fmt.Errorf("canonicalHexBinary: %q invalid", raw)
 	}
@@ -401,7 +404,7 @@ func canonicalTz(tz string) string {
 
 func CanonicalDateTime(raw string) (string, error) {
 	const what = "canonicalDateTime"
-	m := dateTimeRe.FindStringSubmatch(strings.TrimSpace(raw))
+	m := dateTimeRe.FindStringSubmatch(strings.Trim(raw, xmlWhitespace))
 	if m == nil {
 		return "", fmt.Errorf("%s: %q invalid", what, raw)
 	}
@@ -437,7 +440,7 @@ func CanonicalDateTime(raw string) (string, error) {
 
 func CanonicalDate(raw string) (string, error) {
 	const what = "canonicalDate"
-	m := dateRe.FindStringSubmatch(strings.TrimSpace(raw))
+	m := dateRe.FindStringSubmatch(strings.Trim(raw, xmlWhitespace))
 	if m == nil {
 		return "", fmt.Errorf("%s: %q invalid", what, raw)
 	}
@@ -453,7 +456,7 @@ func CanonicalDate(raw string) (string, error) {
 
 func CanonicalTime(raw string) (string, error) {
 	const what = "canonicalTime"
-	m := timeRe.FindStringSubmatch(strings.TrimSpace(raw))
+	m := timeRe.FindStringSubmatch(strings.Trim(raw, xmlWhitespace))
 	if m == nil {
 		return "", fmt.Errorf("%s: %q invalid", what, raw)
 	}

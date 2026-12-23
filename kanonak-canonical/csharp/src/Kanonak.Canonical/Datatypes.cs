@@ -15,6 +15,9 @@ namespace Kanonak.Canonical
     /// </summary>
     public static class Datatypes
     {
+        /// <summary>All that XML Schema counts as whitespace.</summary>
+        private static readonly char[] XmlWhitespace = { '\t', '\n', '\r', ' ' };
+
         private static readonly Regex IntegerRe = new Regex(@"^[+-]?[0-9]+$", RegexOptions.Compiled);
         private static readonly Regex DecimalRe = new Regex(@"^([+-]?)([0-9]*)(?:\.([0-9]*))?$", RegexOptions.Compiled);
         private static readonly Regex IeeeRe = new Regex(@"^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$", RegexOptions.Compiled);
@@ -28,7 +31,7 @@ namespace Kanonak.Canonical
 
         public static string CanonicalInteger(string raw)
         {
-            string token = raw.Trim();
+            string token = raw.Trim(XmlWhitespace);
             if (!IntegerRe.IsMatch(token))
                 throw new FormatException($"canonicalInteger: '{raw}' is not a valid xsd:integer lexical");
             if (token.Length > 0 && token[0] == '+') token = token.Substring(1);
@@ -39,7 +42,7 @@ namespace Kanonak.Canonical
 
         public static string CanonicalDecimal(string raw)
         {
-            string token = raw.Trim();
+            string token = raw.Trim(XmlWhitespace);
             Match m = DecimalRe.Match(token);
             string intRaw = m.Success ? m.Groups[2].Value : "";
             string fracRaw = m.Success && m.Groups[3].Success ? m.Groups[3].Value : "";
@@ -58,7 +61,7 @@ namespace Kanonak.Canonical
 
         private static string CanonicalIeee(string raw, bool single, string label)
         {
-            string token = raw.Trim();
+            string token = raw.Trim(XmlWhitespace);
             if (token == "NaN") return "NaN";
             if (token == "INF") return "INF";
             if (token == "-INF") return "-INF";
@@ -117,7 +120,7 @@ namespace Kanonak.Canonical
 
         public static string CanonicalBoolean(string raw)
         {
-            string token = raw.Trim();
+            string token = raw.Trim(XmlWhitespace);
             if (token == "true" || token == "1") return "true";
             if (token == "false" || token == "0") return "false";
             throw new FormatException($"canonicalBoolean: '{raw}' is not a valid xsd:boolean lexical");
@@ -137,7 +140,7 @@ namespace Kanonak.Canonical
         /// <summary>BCP 47 canonical case by subtag position.</summary>
         public static string CanonicalLanguageTag(string tag)
         {
-            string[] subtags = tag.Trim().Split('-');
+            string[] subtags = tag.Trim(XmlWhitespace).Split('-');
             if (subtags.Length == 0 || subtags[0] == "")
                 throw new FormatException($"canonicalLanguageTag: '{tag}' is not a valid language tag");
             for (int i = 0; i < subtags.Length; i++)
@@ -165,7 +168,7 @@ namespace Kanonak.Canonical
 
         public static string CanonicalHexBinary(string raw)
         {
-            string token = raw.Trim();
+            string token = raw.Trim(XmlWhitespace);
             if (!HexRe.IsMatch(token))
                 throw new FormatException($"canonicalHexBinary: '{raw}' is not a valid xsd:hexBinary lexical");
             return token.ToUpperInvariant();
@@ -173,7 +176,7 @@ namespace Kanonak.Canonical
 
         public static string CanonicalBase64(string raw)
         {
-            string stripped = Regex.Replace(raw, @"\s+", "");
+            string stripped = Regex.Replace(raw, @"[\t\n\r ]+", "");
             if (!Base64Re.IsMatch(stripped) || stripped.Length % 4 != 0)
                 throw new FormatException($"canonicalBase64: '{raw}' is not a valid xsd:base64Binary lexical");
             byte[] bytes = Convert.FromBase64String(stripped);
@@ -283,7 +286,7 @@ namespace Kanonak.Canonical
         public static string CanonicalDateTime(string raw)
         {
             const string what = "canonicalDateTime";
-            Match m = DateTimeRe.Match(raw.Trim());
+            Match m = DateTimeRe.Match(raw.Trim(XmlWhitespace));
             if (!m.Success)
                 throw new FormatException($"{what}: '{raw}' is not a valid xsd:dateTime lexical");
             string ss = m.Groups[6].Value;
@@ -309,7 +312,7 @@ namespace Kanonak.Canonical
         public static string CanonicalDate(string raw)
         {
             const string what = "canonicalDate";
-            Match m = DateRe.Match(raw.Trim());
+            Match m = DateRe.Match(raw.Trim(XmlWhitespace));
             if (!m.Success)
                 throw new FormatException($"{what}: '{raw}' is not a valid xsd:date lexical");
             Civil civil = CivilOf(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value, what, raw);
@@ -320,7 +323,7 @@ namespace Kanonak.Canonical
         public static string CanonicalTime(string raw)
         {
             const string what = "canonicalTime";
-            Match m = TimeRe.Match(raw.Trim());
+            Match m = TimeRe.Match(raw.Trim(XmlWhitespace));
             if (!m.Success)
                 throw new FormatException($"{what}: '{raw}' is not a valid xsd:time lexical");
             string hh = m.Groups[1].Value, mi = m.Groups[2].Value, ss = m.Groups[3].Value;
