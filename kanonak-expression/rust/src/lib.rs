@@ -33,10 +33,9 @@
 //! leaf, so a caller subtree keeps the lexical scope it was written in
 //! (runtime#25).
 //!
-//! MATCHES: the pinned RE2-compatible XSD-regex subset. `.` and quantifiers
-//! count Unicode CODE POINTS (this engine's native rune model); the shorthand
-//! classes are ASCII by textual expansion; `\b`/`\B` compile as `(?-u:\b)` —
-//! the ASCII word boundary. Out-of-subset constructs are loud errors.
+//! MATCHES: the pinned RE2-compatible XSD-regex subset, which this port
+//! compiles itself, by the same steps as every other, so a pattern means the
+//! same in each. The README's Matches section says what it holds.
 //!
 //! Operator/literal type tags are matched against `&'static str` URIs (the
 //! frozen canonical URIs, in static dispatch tables and named constants) — no
@@ -615,41 +614,17 @@ fn is_kind_predicate(typ: &str) -> bool {
 // Matches — the pinned RE2-compatible XSD-regex subset.
 // ---------------------------------------------------------------------------
 
-/// Validate a `Matches` pattern against the pinned subset — the intersection of
-/// RE2 and the host regex engines, chosen so every port compiles the same
-/// pattern to the same language. RE2 is both the restrictive common denominator
-/// and ReDoS-safe (no catastrophic backtracking), which is a REQUIREMENT for a
-/// predicate that may gate on adversarial input. Out-of-subset constructs are a
-/// LOUD error, the same discipline as Round/Modulo; WIDENING the subset later
-/// (an error becoming a defined result) is additive within v2.
+/// Validate a `Matches` pattern against the pinned subset, by compiling it as
+/// [`matches()`] and the `tx.Matches` fold do, so the three never disagree.
+/// Every port accepts the same patterns and reads each the same way; the
+/// README's Matches section says which. A pattern outside it is an
+/// [`ExpressionError`], the same discipline as Round/Modulo; WIDENING the
+/// subset later (an error becoming a defined result) is additive within v2.
 ///
-/// Checks the WHOLE pattern, flag prefix included, by compiling it as
-/// [`matches()`] and the `tx.Matches` fold do — so this pre-flight and the
-/// evaluator can never disagree about what is a valid pattern.
-///
-/// COUNTING UNIT — pinned: `.` and quantifiers count Unicode CODE POINTS, in
-/// every port (this engine's native rune model). An astral-plane character is
-/// ONE `.`, and `.{3}` matches exactly three code points — matching RE2's rune
-/// model and Python's, and what SHACL/SPARQL string length means.
-///
-/// Allowed: literals; `.`; anchors `^` `$`; alternation `|`; groups `(...)`,
-/// `(?:...)`; a WHOLE-PATTERN flag prefix over `i`/`m`/`s` (`(?i)` at position
-/// 0 only, each flag at most once — each port translates it to its host flag
-/// mechanism); quantifiers `*` `+` `?` `{m}` `{m,}` `{m,n}`; character classes
-/// with ranges and negation; escapes `\d \D \w \W \s \S \b \B \n \r \t \f \v
-/// \xHH`, escaped syntax punctuation (`\.` `\*` `\+` `\?` `\(` `\)` `\[` `\]`
-/// `\{` `\}` `\|` `\^` `\$` `\\` `\/`), and `\-` inside character classes.
-///
-/// Rejected (divergent or unsafe across engines): lookahead/lookbehind, named
-/// groups, backreferences (`\1`…, `\k`), MID-pattern flag groups (`(?i:…)` —
-/// not portable to the JS and Python engines), a REPEATED flag in the prefix
-/// (`(?ii)` — the JS engine rejects it while the Go, Python and Rust engines
-/// accept it), `\p{…}`/`\P{…}` unicode property classes, POSIX classes
-/// (`[[:alpha:]]`), class intersection (`&&`), atomic groups, conditionals,
-/// comments, octal/`\u`/`\x{…}` escapes, escaped space (`\ `), `\-` outside a
-/// class, and a bare unescaped `{` that is not a quantifier (literal braces
-/// must be escaped — engines disagree on the lenient reading, so the subset
-/// requires the explicit form).
+/// `.` and quantifiers count Unicode CODE POINTS, so an astral-plane character
+/// is ONE `.`. A pattern has at most 10,000 steps once its counts are written
+/// out, and a test takes time in proportion to its text's length times the
+/// pattern's steps.
 pub fn validate_matches_pattern(pattern: &str) -> Result<(), ExpressionError> {
     MatchesPattern::new(pattern).map(|_| ())
 }
@@ -662,8 +637,8 @@ fn matches_pattern(input: &str, pattern: &str) -> Result<bool, ExpressionError> 
 /// [`MatchesPattern::is_match`] gives exactly what [`matches()`] gives for the
 /// same input and pattern. Compiling refuses exactly what [`matches()`] refuses,
 /// with the same [`ExpressionError`], so a pattern outside the pinned subset
-/// fails at [`MatchesPattern::new`], never later at a test. The test holds no
-/// state between calls, and one compiled pattern may be shared across threads.
+/// fails at [`MatchesPattern::new`], never later at a test. What a test
+/// was given before never changes what it gives, and threads may share one.
 #[derive(Debug, Clone)]
 pub struct MatchesPattern {
     matcher: matcher::Matcher,

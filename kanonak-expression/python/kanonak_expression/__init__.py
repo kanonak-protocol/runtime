@@ -31,11 +31,9 @@ The ``evaluate`` handed back to ``resolve`` carries the frames in force at
 the leaf, so a caller subtree keeps the lexical scope it was written in
 (runtime#25).
 
-MATCHES: the pinned RE2-compatible XSD-regex subset. ``.`` and quantifiers
-count code points (Python's native model); the shorthand classes are ASCII by
-textual expansion; the pattern compiles with ``re.ASCII`` so the remaining
-``\\b``/``\\B`` are ASCII word boundaries. Out-of-subset constructs are loud
-errors.
+MATCHES: the pinned RE2-compatible XSD-regex subset, which this port compiles
+itself, by the same steps as every other, so a pattern means the same in each.
+The README's Matches section says what it holds.
 
 ``EXPRESSION_RUNTIME_VERSION`` freezes the determinism contract; a change to
 any primitive, value rule, or dispatch entry requires a NEW version, never an
@@ -476,10 +474,17 @@ def _list_fold(typ: str, items: List[Value], node: ExprNode) -> Value:
 # ---------------------------------------------------------------------------
 
 def validate_matches_pattern(pattern: str) -> None:
-    """Check a WHOLE pattern against the pinned subset, flag prefix included.
+    """Validate a ``Matches`` pattern against the pinned subset, by compiling it
+    as :func:`matches` and the ``tx.Matches`` fold do, so the three never
+    disagree. Every port accepts the same patterns and reads each the same way;
+    the README's Matches section says which. A pattern outside it is an
+    :class:`ExpressionError`, the same discipline as Round/Modulo; WIDENING the
+    subset later (an error becoming a defined result) is additive within v2.
 
-    It compiles the pattern, as :func:`matches` does, so this checker and the
-    evaluator can never disagree about what is a valid pattern."""
+    ``.`` and quantifiers count Unicode CODE POINTS, so an astral-plane
+    character is ONE ``.``. A pattern has at most 10,000 steps once its counts
+    are written out, and a test takes time in proportion to its text's length
+    times the pattern's steps."""
     compile_matches(pattern)
 
 
@@ -493,8 +498,8 @@ def compile_matches(pattern: str) -> Callable[[str], bool]:
     The returned test gives exactly what ``matches(input, pattern)`` gives.
     Compiling refuses exactly what :func:`matches` refuses, with the same
     :class:`ExpressionError`, so a pattern outside the pinned subset fails
-    here, never later at a test. The test holds no state between calls, and is
-    safe to call from several threads at once."""
+    here, never later at a test. What a test was given before never
+    changes what it gives, and threads may share it."""
 
     def refuse(what: str) -> NoReturn:
         raise ExpressionError(f"Matches pattern is outside the pinned regex subset ({what}): {pattern}")

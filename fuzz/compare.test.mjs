@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { generate } from './canonical.mjs';
 import { compare, gone, report } from './compare.mjs';
 import { KNOWN } from './known.mjs';
+import * as patterns from './patterns.mjs';
 
 const hex = (text) => Buffer.from(text, 'utf8').toString('hex');
 const lexical = (carrier, text) => `lexical ${carrier} x${hex(text)}`;
@@ -86,6 +87,8 @@ test('an issue that no difference shows is gone', () => {
 });
 
 test('a seed gives the same inputs every time, and another seed gives others', () => {
-  assert.deepEqual(generate(7, 20), generate(7, 20));
-  assert.notDeepEqual(generate(7, 20), generate(8, 20));
+  for (const each of [generate, patterns.generate]) {
+    assert.deepEqual(each(7, 20), each(7, 20));
+    assert.notDeepEqual(each(7, 20), each(8, 20));
+  }
 });

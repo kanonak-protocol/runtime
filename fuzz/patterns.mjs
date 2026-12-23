@@ -102,13 +102,26 @@ class Patterns {
     ])();
   }
 
+  lengthLimit(flags) {
+    const r = this.random;
+    const [written, sample] = r.pick([() => ['.', () => this.character()], () => this.characterClass(), () => this.escape(false)])();
+    const least = r.pick([0, 0, 1, 3]);
+    const [quantifier, high] = r.pick([[`{${least},${r.pick([4, 1001, 70_000, 5_592_408])}}`, 6], [`{${least},}`, 6], [`{${least}}`, least + 1], ['*', 3], ['+', 3]]);
+    return this.lineOf(`${flags}^${written}${quantifier}$`, () => r.many(0, high, sample).join(''));
+  }
+
   line() {
     const r = this.random;
     const flags = r.pick(['', '', '', '(?i)', '(?m)', '(?s)', '(?im)', '(?ims)']);
     const [written, sample] = this.alternatives(2);
     const whole = r.chance(0.5) ? `^(?:${written})$` : written;
+    if (r.chance(0.1)) return this.lengthLimit(flags);
+    return this.lineOf(flags + whole, sample);
+  }
+
+  lineOf(pattern, sample) {
     const texts = ['', ...Array.from({ length: 7 }, () => [...this.near(sample())].slice(0, 16).join(''))];
-    return ['matches', encode(flags + whole), texts.length, ...texts.map(encode)].join(' ');
+    return ['matches', encode(pattern), texts.length, ...texts.map(encode)].join(' ');
   }
 }
 

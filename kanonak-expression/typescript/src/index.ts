@@ -458,44 +458,17 @@ const LIST_FOLDS: Record<string, ListFold> = {
 // ---------------------------------------------------------------------------
 
 /**
- * Validate a `Matches` pattern against the pinned subset — the intersection of
- * RE2 and the host regex engines, chosen so every port compiles the same
- * pattern to the same language. RE2 is both the restrictive common denominator
- * and ReDoS-safe (no catastrophic backtracking), which is a REQUIREMENT for a
- * predicate that may gate on adversarial input. Out-of-subset constructs are a
- * LOUD error, the same discipline as Round/Modulo; WIDENING the subset later
- * (an error becoming a defined result) is additive within v2.
+ * Validate a `Matches` pattern against the pinned subset, by compiling it as
+ * `matches` and the `tx.Matches` fold do, so the three never disagree. Every
+ * port accepts the same patterns and reads each the same way; the README's
+ * Matches section says which. A pattern outside it is an `ExpressionError`, the
+ * same discipline as Round/Modulo; WIDENING the subset later (an error becoming
+ * a defined result) is additive within v2.
  *
- * COUNTING UNIT — pinned: `.` and quantifiers count Unicode CODE POINTS, in
- * every port. An astral-plane character (a surrogate pair in UTF-16 hosts)
- * is ONE `.`, and `.{3}` matches exactly three code points — matching RE2's
- * rune model and Python's, and what SHACL/SPARQL string length means. The
- * UTF-16 engines must opt in (this port compiles with the `u` flag; Java
- * and C# ports normalize equivalently) — without the pin, `.{m,n}` counts
- * different units across exactly these seven targets, and the length
- * lowering (`(?s)^.{m,}$`) would judge astral input differently per
- * language. The astral vectors gate this: a port that counts code units
- * fails conformance, not the tenant.
- *
- * Allowed: literals; `.`; anchors `^` `$`; alternation `|`; groups `(...)`,
- * `(?:...)`; a WHOLE-PATTERN flag prefix over `i`/`m`/`s` (`(?i)` at position
- * 0 only, each flag at most once — each port translates it to its host flag
- * mechanism); quantifiers
- * `*` `+` `?` `{m}` `{m,}` `{m,n}`; character classes with ranges and
- * negation; escapes `\d \D \w \W \s \S \b \B \n \r \t \f \v \xHH`, escaped
- * syntax punctuation (`\.` `\*` `\+` `\?` `\(` `\)` `\[` `\]` `\{` `\}`
- * `\|` `\^` `\$` `\\` `\/`), and `\-` inside character classes.
- *
- * Rejected (divergent or unsafe across engines): lookahead/lookbehind, named
- * groups, backreferences (`\1`…, `\k`), MID-pattern flag groups (`(?i:…)` —
- * not portable to the JS and Python engines), a REPEATED flag in the prefix
- * (`(?ii)` — the JS engine rejects it while the Go, Python and Rust engines
- * accept it), `\p{…}`/`\P{…}` unicode
- * property classes, POSIX classes (`[[:alpha:]]`), class intersection
- * (`&&`), atomic groups, conditionals, comments, octal/`\u`/`\x{…}` escapes,
- * escaped space (`\ `), `\-` outside a class, and a bare unescaped `{` that
- * is not a quantifier (literal braces must be escaped — engines disagree on
- * the lenient reading, so the subset requires the explicit form).
+ * `.` and quantifiers count Unicode CODE POINTS, so an astral-plane character
+ * is ONE `.`. A pattern has at most 10,000 steps once its counts are written
+ * out, and a test takes time in proportion to its text's length times the
+ * pattern's steps.
  */
 export function validateMatchesPattern(pattern: string): void {
   compileMatches(pattern);
@@ -509,8 +482,8 @@ function matchesPattern(input: string, pattern: string): boolean {
  * Compile a `Matches` pattern once, for testing many inputs against it: the
  * returned test gives exactly what `matches(input, pattern)` gives. Compiling
  * refuses exactly what `matches` refuses, with the same `ExpressionError`, so a
- * pattern outside the pinned subset fails here, never later at a test. The
- * test holds no state between calls.
+ * pattern outside the pinned subset fails here, never later at a test. What a
+ * test was given before never changes what it gives.
  */
 export function compileMatches(pattern: string): (input: string) => boolean {
   return compilePattern(pattern, (what) => {

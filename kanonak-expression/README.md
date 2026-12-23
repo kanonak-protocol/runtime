@@ -33,17 +33,9 @@ value-domain surface).
 All seven ports are conformance-verified: six on the development host, Swift
 in CI (swift:6.1, run 31351227813 — no local Swift toolchain here).
 
-Version 2 dialect notes per engine: RE2-family (Rust/Go) is the subset's home
-— code points and the ASCII word boundary native. JS compiles with `u` and
-translates non-dotAll `.` to a not-newline class. Java translates the
-vertical-tab escape to `\x0B` (its native form is a class) and non-dotAll
-`.`, and adds `UNICODE_CASE`. Python expands the word boundaries to ASCII
-lookarounds (`re.ASCII` would disable the pinned Unicode case folding). C#
-owes the most: a surrogate-pair-aware `.` (its Regex counts UTF-16 code
-units) and lookaround word boundaries. Swift/ICU mirrors Java plus the
-lookaround boundaries. Python translates `$` to `\Z`, and Java, C# and Swift to
-`\z`, but for the `m` flag. Every translation is gated by the astral /
-carriage-return-dot / vertical-tab / case-fold / shorthand vectors.
+Every port compiles a `Matches` pattern itself, by the same steps, and takes
+its case folding from one generated table
+(`node gen-folding/generate.mjs`, which CI runs with `--check`).
 
 ## The three layers
 
@@ -231,53 +223,71 @@ before a final line break. Until 1.9.2 it was also that in Python, Java, C# and
 Swift, so `^[a-z]+$` accepted `admin` and a line feed there
 ([runtime#118](https://github.com/kanonak-protocol/runtime/issues/118)).
 
-The pattern language is the **RE2-compatible XSD-regex subset** — the
-intersection of RE2 and the host engines, chosen so every port compiles the
-same pattern to the same language, and ReDoS-safe (no catastrophic
-backtracking — a requirement for a predicate that may gate on adversarial
-input, not a nicety).
+The pattern language is the **RE2-compatible XSD-regex subset**. Since 1.10.0
+every port compiles it itself, by the same steps, rather than hand it to its
+language's own engine, so a pattern is accepted by every port or by none, and
+means the same in each. Until 1.9.2 the engines differed on some patterns
+([runtime#122](https://github.com/kanonak-protocol/runtime/issues/122),
+[runtime#123](https://github.com/kanonak-protocol/runtime/issues/123)).
+
+**Cost.** The time to test a text grows with the text's length times the
+pattern's size, never faster. A pattern has at most **10,000 steps** once its
+counts are written out: a character, a class or an assertion is one, `a{3}` is
+three, and each optional part and each `|` adds one or two. A larger pattern is
+refused. A length limit has no such bound: `^X{m,n}$`, one repeated character
+that is the whole pattern after any flag but `m`, is counted, so
+`(?s)^.{0,5592408}$` is accepted. A host that takes a pattern from someone it
+doesn't trust should limit the text's length too, since 10,000 steps over a long
+text is still a lot of work.
 
 **Counting unit — pinned: code points.** `.` and quantifiers count Unicode
 code points in every port: an astral-plane character (a surrogate pair in
 UTF-16 hosts) is ONE `.`, and `.{3}` matches exactly three code points. This
 matches RE2's rune model, Python, and what SHACL/SPARQL string length means —
 and it is why the `minLength`/`maxLength` lowering (`(?s)^.{m,}$`) is safe to
-express as regex cardinality. UTF-16 engines opt in explicitly (the JS port
-compiles with the `u` flag; Java/C# ports normalize equivalently); the astral
-vectors gate it, so a port that counts code units fails conformance, not the
-tenant.
+express as regex cardinality. The astral vectors gate it, so a port that counts
+code units fails conformance, not the tenant.
 
-**Shorthand classes — pinned: ASCII, by textual expansion.** The native
-shorthands diverge across exactly our targets (Rust/Python `\d` matches
-Arabic-Indic digits; JS `\s` matches NBSP; `\b` is Unicode in Rust/Python,
-ASCII in JS/RE2). The dialect therefore DEFINES them by expansion — `\d` ≡
-`[0-9]`, `\w` ≡ `[0-9A-Za-z_]`, `\s` ≡ ASCII whitespace (` \t\n\r\f\x0B`),
-negations likewise outside classes — and every port applies the expansion
-textually before compiling (including the JS port, whose native `\s` is
-wider than the pin). `\b`/`\B` are ASCII word boundaries (native in JS/RE2;
-Rust uses `(?-u:\b)`, Python compiles with `re.ASCII`). Negated shorthands
-inside a class (`[\D]`) are rejected — inexpressible as fragments. The
-Arabic-digit / NBSP / `\bé` vectors gate all of this per port.
+**Shorthand classes — pinned: ASCII, by textual expansion.** `\d` ≡ `[0-9]`,
+`\w` ≡ `[0-9A-Za-z_]`, `\s` ≡ ASCII whitespace (` \t\n\r\f\x0B`), negations
+likewise outside classes, so `\d` takes no Arabic-Indic digit and `\s` no
+no-break space. `\b`/`\B` are ASCII word boundaries, under `i` too. Negated
+shorthands inside a class (`[\D]`) are rejected — inexpressible as fragments.
+
+**Lines.** `.` is any character but a line feed, and any at all under `s`. Under
+`m`, `^` and `$` are also the start and the end of a line, which a **line feed
+alone** ends: never a carriage return, U+0085 or U+2028. So in a text with
+`\r\n`, the `\r` belongs to its line.
+
+**Case.** `i` pairs letters by Unicode's simple case folding (17.0): `ſ` with
+`s`, the Kelvin sign with `k` and `ς` with `Σ`, but neither `İ` nor `ı` with
+`i`, and never one letter with two, as `ß` and `ss`.
 
 - **Allowed**: literals; `.`; `^` `$`; `|`; `(...)`, `(?:...)`; a
-  whole-pattern flag prefix `(?i)` / `(?m)` / `(?s)` (position 0 only; each
-  port translates to its host flag mechanism); `*` `+` `?` `{m}` `{m,}`
+  whole-pattern flag prefix `(?i)` / `(?m)` / `(?s)` (position 0
+  only); `*` `+` `?` `{m}` `{m,}`
   `{m,n}`; character classes with ranges and negation; escapes
   `\d \D \w \W \s \S \b \B \n \r \t \f \v \xHH` (per the pinned ASCII
   semantics above), escaped syntax punctuation, and `\-` inside character
-  classes.
+  classes. An assertion may be repeated, `a**` and `a+?*` are as `a*`, and a
+  `]` or `}` that closes nothing, a `[` in a class and a `]` first in one are
+  characters. A pattern may be empty.
 - **Rejected, loud error**: lookahead/lookbehind, named groups,
-  backreferences, mid-pattern flag groups (`(?i:…)` — not portable to the JS
-  and Python engines), `\p{…}`/`\P{…}`, POSIX classes (`[[:alpha:]]`), class
-  intersection (`&&`), atomic groups, conditionals, comments,
+  backreferences, mid-pattern flag groups (`(?i:…)`), `\p{…}`/`\P{…}`, POSIX
+  classes (`[[:alpha:]]`), atomic groups, conditionals, comments,
   octal/`\u`/`\x{…}` escapes, escaped space, `\-` outside a class,
   `\b`/`\B`/`\D`/`\W`/`\S` inside a class, and a bare unescaped `{` that is
-  not a quantifier (engines disagree on the lenient literal reading — the
-  subset requires `\{`).
+  not a quantifier (write `\{`).
+- **Rejected because engines read them differently**, so that a pattern means
+  the same wherever else it's used: `&&`, `--` and `~~` in a class; `+` or `{`
+  after a quantifier (`a++`, `a{2}{3}`); a count that starts with 0 (`a{02}`);
+  `[]` and `[^]`; a bare `]` after a class that holds a bare `[` (`[[a]]`); a
+  class that starts with `]` and holds `[`; and a range that starts with a first
+  `]` or with `\-` (`[]-a]`, `[\--a]`).
 
 Out-of-subset patterns error at evaluation — the same fail-closed discipline
 as `Round`/`Modulo` — and the adversarial vectors probe exactly the
-divergence points. Widening the subset later is additive within v2.
+points where engines diverge. Widening the subset later is additive within v2.
 
 **For a host engine (1.1.0).** `matches(input, pattern)` tests a string
 exactly as `Matches` evaluates it, and `validateMatchesPattern(pattern)`
@@ -291,9 +301,9 @@ port, here.
 against many inputs compiles it once, and `matches` is itself that compile
 followed by one test. Compiling refuses exactly what `matches` refuses, with
 the same error, so an out-of-subset pattern fails when it is compiled, never
-at a later test. The test gives exactly what `matches(input, pattern)` gives
-and keeps no state between calls, so one compiled pattern serves every
-input.
+at a later test. The test gives exactly what `matches(input, pattern)` gives,
+whatever it was given before, so one compiled pattern serves every input, and
+threads may share it.
 
 | Port | Compile | Test |
 |---|---|---|
@@ -580,8 +590,8 @@ Evaluation always terminates: the operator set has no loops, no recursion
 beyond tree depth, and no unbounded iteration — an expression over a finite
 tree performs a bounded fold (iterating operators are bounded by their finite
 source lists), ordered comparisons are set-membership lookups in supplied
-data, and `Matches` runs on a ReDoS-safe subset (linear-time in RE2; no
-catastrophic backtracking reachable in host engines within the subset). This
+data, and `Matches` takes time in proportion to its text's length times its
+pattern's size, which is bounded ([Matches](#matches--the-pinned-regex-subset)). This
 is a stated property of the runtime, not an accident: predicates evaluated
 over third-party-authored rules (access decisions, policy checks, conformance
 gates) may rely on it.
@@ -612,7 +622,8 @@ public surface:
 - [`vectors/expression-surface-vectors.json`](./vectors/expression-surface-vectors.json)
   — `evaluates(typeUri)` for every kernel class and for the leaves and host
   classes it must refuse, `matches(input, pattern)` over the v2 `Matches`
-  cases with a literal source, and `concat(parts)` (1.6.0), with each kind of
+  cases with a literal source and, since 1.10.0, each pattern the ports once
+  read differently, and `concat(parts)` (1.6.0), with each kind of
   part, an empty one, and each URI segment with no value refused, and
   `normalize(text, kind)` (1.9.0), with each kind's cases where languages
   differ. A lone surrogate can't be held alike by every port's JSON parser, so

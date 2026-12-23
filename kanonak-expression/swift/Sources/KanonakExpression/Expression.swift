@@ -31,14 +31,9 @@
 // the leaf, so a caller subtree keeps the lexical scope it was written in
 // (runtime#25).
 //
-// MATCHES: the pinned RE2-compatible XSD-regex subset via NSRegularExpression
-// (ICU). ICU counts code points natively; the dialect translations THIS engine
-// owes: `\v` (a vertical-whitespace CLASS in ICU) becomes `\x0B`; non-dotAll
-// `.` (ICU excludes more line terminators than the pinned `[^\n]`) translates
-// to `[^\n]`; `\b`/`\B` (Unicode in ICU) become explicit ASCII-word-class
-// lookarounds. The shorthand expansions are load-bearing (ICU's native
-// `\d`/`\w`/`\s` are Unicode); `(?i)` is ICU's Unicode case folding, matching
-// the pin natively.
+// MATCHES: the pinned RE2-compatible XSD-regex subset, which this port compiles
+// itself, by the same steps as every other, so a pattern means the same in
+// each. The README's Matches section says what it holds.
 //
 // Node representation is `[String: Any]` — the same dictionary node contract
 // the codec port uses, so a node decoded with `JSONSerialization` feeds
@@ -478,10 +473,17 @@ private func kindPredicate(_ typ: String, _ v: EvalValue) -> Double? {
 
 // MARK: - Matches: the pinned RE2-compatible XSD-regex subset
 
-/// Check a WHOLE pattern against the pinned subset, flag prefix included. It
-/// compiles the pattern, as the evaluator does, so this checker and it can
-/// never disagree about what is a valid pattern. Throws `ExpressionError` for a
-/// pattern outside the subset — a host pre-flights an authored pattern with it.
+/// Validate a `Matches` pattern against the pinned subset, by compiling it as
+/// `matches` and the `tx.Matches` fold do, so the three never disagree. Every
+/// port accepts the same patterns and reads each the same way; the README's
+/// Matches section says which. A pattern outside it throws an
+/// `ExpressionError`, the same discipline as Round/Modulo; WIDENING the subset
+/// later (an error becoming a defined result) is additive within v2.
+///
+/// `.` and quantifiers count Unicode CODE POINTS, so an astral-plane character
+/// is ONE `.`. A pattern has at most 10,000 steps once its counts are written
+/// out, and a test takes time in proportion to its text's length times the
+/// pattern's steps.
 public func validateMatchesPattern(_ pattern: String) throws {
     _ = try compileMatches(pattern)
 }
@@ -493,9 +495,8 @@ private func matchesPattern(_ input: String, _ pattern: String) throws -> Bool {
 /// Compile a `Matches` pattern once, for testing many inputs against it: the
 /// returned test gives exactly what `matches(input, pattern)` gives. Compiling
 /// refuses exactly what `matches` refuses, with the same `ExpressionError`, so a
-/// pattern outside the pinned subset throws here, never later at a test. The
-/// test holds no state between calls, and may be called from several threads
-/// at once.
+/// pattern outside the pinned subset throws here, never later at a test. What
+/// a test was given before never changes what it gives, and threads may share it.
 public func compileMatches(_ pattern: String) throws -> (String) -> Bool {
     try compilePattern(pattern) { what in
         ExpressionError("Matches pattern is outside the pinned regex subset (\(what)): \(pattern)")

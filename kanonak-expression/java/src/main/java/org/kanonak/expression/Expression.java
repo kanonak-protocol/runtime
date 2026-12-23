@@ -46,13 +46,9 @@ import java.util.regex.Pattern;
  * the kernel (innermost binder wins). Recursion re-entered from inside resolve carries no
  * frames.
  *
- * <p>MATCHES: the pinned RE2-compatible XSD-regex subset. Java's Pattern counts code points
- * for quantifiers and {@code .} natively; the dialect translations THIS engine owes:
- * {@code \v} (a vertical-whitespace CLASS here) becomes {@code \x0B}; non-dotAll {@code .}
- * (which natively excludes more line terminators than the pinned {@code [^\n]}) translates
- * to {@code [^\n]}; case folding adds {@code UNICODE_CASE} (the pin is Unicode simple
- * folding; Java's default is ASCII). {@code \b}/{@code \d}/{@code \w}/{@code \s} are ASCII
- * natively, and the shorthand expansions apply uniformly anyway.
+ * <p>MATCHES: the pinned RE2-compatible XSD-regex subset, which this port compiles itself, by the
+ * same steps as every other, so a pattern means the same in each. The README's Matches section says
+ * what it holds.
  *
  * <p>A change to any primitive, value rule, or dispatch entry requires a NEW
  * EXPRESSION_RUNTIME_VERSION, never an edit in place.
@@ -322,38 +318,15 @@ public final class Expression {
     // -- Matches: the pinned RE2-compatible XSD-regex subset ------------------
 
     /**
-     * Validate a {@code Matches} pattern against the pinned subset — the intersection of RE2 and
-     * the host regex engines, chosen so every port compiles the same pattern to the same language.
-     * RE2 is both the restrictive common denominator and ReDoS-safe (no catastrophic
-     * backtracking), which is a REQUIREMENT for a predicate that may gate on adversarial input.
-     * Out-of-subset constructs are a LOUD {@link ExpressionError}, the same discipline as
-     * Round/Modulo; WIDENING the subset later (an error becoming a defined result) is additive
-     * within v2.
+     * Validate a {@code Matches} pattern against the pinned subset, by compiling it as {@link
+     * #matches} and the {@code tx.Matches} fold do, so the three never disagree. Every port accepts
+     * the same patterns and reads each the same way; the README's Matches section says which. A
+     * pattern outside it is an {@link ExpressionError}, the same discipline as Round/Modulo;
+     * WIDENING the subset later (an error becoming a defined result) is additive within v2.
      *
-     * <p>COUNTING UNIT — pinned: {@code .} and quantifiers count Unicode CODE POINTS, in every
-     * port. An astral-plane character (a surrogate pair in UTF-16 hosts) is ONE {@code .}, and
-     * {@code .{3}} matches exactly three code points.
-     *
-     * <p>Allowed: literals; {@code .}; anchors {@code ^} {@code $}; alternation {@code |}; groups
-     * {@code (...)}, {@code (?:...)}; a WHOLE-PATTERN flag prefix over {@code i}/{@code m}/{@code s}
-     * ({@code (?i)} at position 0 only, each flag at most once); quantifiers {@code *} {@code +}
-     * {@code ?} {@code {m}} {@code {m,}} {@code {m,n}}; character classes with ranges and
-     * negation; escapes {@code \d \D \w \W \s \S \b \B \n \r \t \f \v \xHH}, escaped syntax
-     * punctuation (the regex metacharacters, both braces, {@code \\} and {@code \/}), and
-     * {@code \-} inside character classes.
-     *
-     * <p>Rejected (divergent or unsafe across engines): lookahead/lookbehind, named groups,
-     * backreferences ({@code \1}…, {@code \k}), MID-pattern flag groups ({@code (?i:…)}), a
-     * REPEATED flag in the prefix ({@code (?ii)}), {@code \p{…}}/{@code \P{…}} unicode property
-     * classes, POSIX classes ({@code [[:alpha:]]}), class intersection ({@code &&}), atomic
-     * groups, conditionals, comments, octal, backslash-u and {@code \x{…}} escapes, escaped space,
-     * {@code \-} outside a class, and a bare unescaped brace that is not a quantifier (literal
-     * braces must be escaped — engines disagree on the lenient reading, so the subset requires
-     * the explicit form).
-     *
-     * <p>Checks the WHOLE pattern, flag prefix included. A thin wrapper over the same parse
-     * {@link #matches} runs, so this checker and the evaluator can never disagree about what is a
-     * valid pattern.
+     * <p>{@code .} and quantifiers count Unicode CODE POINTS, so an astral-plane character is ONE
+     * {@code .}. A pattern has at most 10,000 steps once its counts are written out, and a test
+     * takes time in proportion to its text's length times the pattern's steps.
      *
      * @throws ExpressionError when the pattern is outside the pinned subset
      */
@@ -369,8 +342,8 @@ public final class Expression {
      * Compile a {@code Matches} pattern once, for testing many inputs against it: the returned
      * test gives exactly what {@link #matches matches(input, pattern)} gives. Compiling refuses
      * exactly what {@code matches} refuses, with the same {@link ExpressionError}, so a pattern
-     * outside the pinned subset fails here, never later at a test. The test holds no state
-     * between calls, and is safe to share between threads.
+     * outside the pinned subset fails here, never later at a test. What a test
+     * was given before never changes what it gives, and threads may share it.
      *
      * @throws ExpressionError when the pattern is outside the pinned subset
      */

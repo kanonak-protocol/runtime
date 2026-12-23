@@ -31,11 +31,9 @@
 // the leaf, so a caller subtree keeps the lexical scope it was written in
 // (runtime#25).
 //
-// MATCHES: the pinned RE2-compatible XSD-regex subset — this engine IS the
-// RE2 family, so the subset is native: code points (runes) are the counting
-// unit, \b is the ASCII word boundary. The shorthand classes still expand
-// textually (the dialect DEFINES them by expansion; Go's native \s lacks
-// \x0B, so expansion is load-bearing here too).
+// MATCHES: the pinned RE2-compatible XSD-regex subset, which this port compiles
+// itself, by the same steps as every other, so a pattern means the same in
+// each. The README's Matches section says what it holds.
 //
 // A change to any primitive, value rule, or dispatch entry requires a NEW
 // ExpressionRuntimeVersion, never an edit in place.
@@ -563,39 +561,17 @@ func kindPredicate(typ string, v Value) (float64, bool) {
 
 // --- Matches: the pinned RE2-compatible XSD-regex subset --------------------
 
-// ValidateMatchesPattern validates a Matches pattern against the pinned subset
-// — the intersection of RE2 and the host regex engines, chosen so every port
-// compiles the same pattern to the same language. RE2 is both the restrictive
-// common denominator and ReDoS-safe (no catastrophic backtracking), which is a
-// REQUIREMENT for a predicate that may gate on adversarial input. An
-// out-of-subset construct is an *Error (a LOUD error, the same discipline as
-// Round/Modulo); nil means the pattern is in the subset. WIDENING the subset
-// later (an error becoming a defined result) is additive within v2.
+// ValidateMatchesPattern validates a Matches pattern against the pinned subset,
+// by compiling it as Matches and the tx.Matches fold do, so the three never
+// disagree. Every port accepts the same patterns and reads each the same way;
+// the README's Matches section says which. A pattern outside it is an *Error,
+// the same discipline as Round/Modulo; WIDENING the subset later (an error
+// becoming a defined result) is additive within v2.
 //
-// COUNTING UNIT — pinned: . and quantifiers count Unicode CODE POINTS, in
-// every port. An astral-plane character is ONE ., and .{3} matches exactly
-// three code points — RE2's rune model, native to this port, and what
-// SHACL/SPARQL string length means. The astral vectors gate this.
-//
-// Allowed: literals; .; anchors ^ $; alternation |; groups (...), (?:...); a
-// WHOLE-PATTERN flag prefix over i/m/s ((?i) at position 0 only, each flag at
-// most once); quantifiers * + ? {m} {m,} {m,n}; character classes with ranges
-// and negation; escapes \d \D \w \W \s \S \b \B \n \r \t \f \v \xHH, escaped
-// syntax punctuation (\. \* \+ \? \( \) \[ \] \{ \} \| \^ \$ \\ \/), and \-
-// inside character classes.
-//
-// Rejected (divergent or unsafe across engines): lookahead/lookbehind, named
-// groups, backreferences (\1…, \k), MID-pattern flag groups ((?i:…) — not
-// portable to the JS and Python engines), a REPEATED flag in the prefix ((?ii)
-// — the JS engine rejects it while the Go, Python and Rust engines accept it),
-// \p{…}/\P{…} unicode property classes, POSIX classes ([[:alpha:]]), class
-// intersection (&&), atomic groups, conditionals, comments, octal/\u/\x{…}
-// escapes, escaped space (\ ), \- outside a class, and a bare unescaped { that
-// is not a quantifier (literal braces must be escaped — engines disagree on the
-// lenient reading, so the subset requires the explicit form).
-//
-// It applies exactly the rules Matches and the fold's tx.Matches apply: all
-// three compile the pattern the same way, so they cannot drift apart.
+// . and quantifiers count Unicode CODE POINTS, so an astral-plane character is
+// one of them. A pattern has at most 10,000 steps once its counts are written out,
+// and a test takes time in proportion to its text's length times the pattern's
+// steps.
 func ValidateMatchesPattern(pattern string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -618,7 +594,8 @@ func matchesPattern(input, pattern string) bool {
 // against it: the returned test gives exactly what Matches(input, pattern)
 // gives. Compiling refuses exactly what Matches refuses, with the same *Error,
 // so a pattern outside the pinned subset fails here, never later at a test.
-// The test holds no state between calls, and is safe for concurrent use.
+// What a test was given before never changes what it gives, and it's safe for
+// concurrent use.
 func CompileMatches(pattern string) (test func(input string) bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
