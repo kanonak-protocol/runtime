@@ -116,6 +116,17 @@ An object property carries a reference (`{"$ref": "..."}`) or an embedded
 node, gated by `codec-vectors-embedded.json`. Malformed input fails loudly;
 there are no silent fallbacks.
 
+## How a number is hashed (3.3.7)
+
+A number is hashed by its value, so `5.0` and `8E+2` in an integer or decimal field are hashed as `5` and `800`, in
+every language. A field that holds text, a date, an address, a boolean or binary refuses a number, ending
+`[number-in-text]`: pass its text.
+
+Under a datatype this library doesn't know, such as one a publisher declared, a number is hashed as the shortest plain
+digits that read back as the same double. **There, a number and its text can hash differently:** the number `5.0` is
+hashed as `5`, and the text `"5.0"` as `5.0`. If that matters, pass text. Pass text too for a number with more digits
+than a double holds: it's refused, ending `[unsafe-number]`, unless the JSON reader has already rounded it, as most do.
+
 ## Dependency
 
 `go.mod` resolves `kanonak.org/canonical` via a local `replace` directive

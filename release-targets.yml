@@ -30,7 +30,7 @@ meta:
   # and re-run the workflow; existing tags are never touched or moved.
   go_module_versions:
     canonical: "1.3.2"
-    codec: "3.3.6"
+    codec: "3.3.7"
     expression: "1.10.1"
     wire: "1.0.0"
   # Swift package version — the ROOT `v<ver>` tag (SwiftPM resolves ONLY root
@@ -126,6 +126,8 @@ meta:
   # character, where 1.10.0 called an accented letter equal to the letter and its
   # accent written apart, and reads a numeral's text as every port does
   # (kanonak-protocol/runtime#131 to #133).
+  # With codec 3.3.7, whose KanonakCodec hashes a number by its value, and refuses
+  # one in a field that holds text (kanonak-protocol/runtime#136 and #138).
   swift_package_version: "3.13.1"
   # GitHub Actions OIDC (no stored token) is preferred where supported. A workflow
   # using OIDC needs:  permissions: { id-token: write, contents: read, attestations: write }

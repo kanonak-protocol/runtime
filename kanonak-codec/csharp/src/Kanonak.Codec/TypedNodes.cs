@@ -54,7 +54,8 @@ namespace Kanonak.Codec
 
         /// <summary>
         /// A JSON element as the node contract's CLR shapes: string/bool,
-        /// long-else-decimal numbers (the codec's lexical entry re-normalizes),
+        /// numbers as a long, else a decimal, else a double, whichever first holds the value exactly (a decimal
+        /// reads 1e-30 as 0),
         /// <c>Dictionary&lt;string, object&gt;</c> maps, <c>List&lt;object&gt;</c> lists.
         /// </summary>
         private static object FromElement(JsonElement e)
@@ -67,7 +68,8 @@ namespace Kanonak.Codec
                 case JsonValueKind.Number:
                     long l;
                     if (e.TryGetInt64(out l)) return l;
-                    return e.GetDecimal();
+                    decimal m;
+                    return e.TryGetDecimal(out m) && Codec.HoldsExactly(m, e.GetRawText()) ? (object)m : e.GetDouble();
                 case JsonValueKind.Object:
                     var map = new Dictionary<string, object>();
                     foreach (var p in e.EnumerateObject()) map[p.Name] = FromElement(p.Value);

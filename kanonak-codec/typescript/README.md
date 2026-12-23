@@ -36,6 +36,17 @@ TypeScript references **`@kanonak-protocol/canonical`** — its only dependency.
 
 Hashing also refuses a statement the schema doesn't declare, an `$extra` entry or a key the class doesn't model, with `[hash-undeclared-statement]`: a codec holds one package's schema and can't type another package's predicate, so such a node is hashed with the SDK, over the graph. Serializing and deserializing still carry it (codec 2.0.0, runtime#37).
 
+## How a number is hashed (3.3.7)
+
+A number is hashed by its value, so `5.0` and `8E+2` in an integer or decimal field are hashed as `5` and `800`, in
+every language. A field that holds text, a date, an address, a boolean or binary refuses a number, ending
+`[number-in-text]`: pass its text.
+
+Under a datatype this library doesn't know, such as one a publisher declared, a number is hashed as the shortest plain
+digits that read back as the same double. **There, a number and its text can hash differently:** the number `5.0` is
+hashed as `5`, and the text `"5.0"` as `5.0`. If that matters, pass text. Pass text too for a number with more digits
+than a double holds: it's refused, ending `[unsafe-number]`, unless the JSON reader has already rounded it, as most do.
+
 ## Self-contained by design
 
 Carriers come from the schema's datatype URIs, and the resolved foundation URIs

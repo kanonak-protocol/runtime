@@ -113,6 +113,11 @@ sealed class LineItem : KanonakNode
     [JsonPropertyName("qty")] public long? Qty { get; set; }
 }
 
+sealed class Measurement : KanonakNode
+{
+    [JsonPropertyName("distance")] public double? Distance { get; set; }
+}
+
 sealed class Customer : KanonakNode
 {
     [JsonPropertyName("name")] public string CustomerName { get; set; }
@@ -403,6 +408,7 @@ static class Program
 
         RunJsonFormBinding(vectorsDir);
         RunRefIntoInterface();
+        RunDoubles(basicSchema, basicPkg);
 
         Console.WriteLine();
         if (_fails > 0) { Console.Error.WriteLine(_fails + " TYPED CHECK(S) FAILED"); return 1; }
@@ -436,6 +442,31 @@ static class Program
         catch (Exception ex)
         {
             Fail(caseId, ex.GetType().Name + ": " + ex.Message);
+        }
+    }
+
+    // A typed instance's double is hashed as the same value in a map is, however small or large.
+    static void RunDoubles(CodecSchema schema, PackageContext pkg)
+    {
+        foreach (double value in new[] { 1.5, 0.1, 1.2345678901234567e-15, 1e-30, 5e-324, 1e29, 1e300, -1e-30 })
+        {
+            string label = "typed double " + value.ToString("R", CultureInfo.InvariantCulture);
+            var map = new Dictionary<string, object>
+            {
+                ["$type"] = SCHEMA + "/Measurement", ["$id"] = DATA + "/m1", ["distance"] = value,
+            };
+            var typed = new Measurement { Type = SCHEMA + "/Measurement", Id = DATA + "/m1", Distance = value };
+            try
+            {
+                string expected = Codec.CanonicalForm(new[] { map }, schema, pkg);
+                string got = TypedNodes.CanonicalForm(new KanonakNode[] { typed }, schema, pkg);
+                if (got != expected) Fail(label, "expected " + expected + "\n  got      " + got);
+                else Console.WriteLine("PASS  " + label);
+            }
+            catch (Exception ex)
+            {
+                Fail(label, ex.GetType().Name + ": " + ex.Message);
+            }
         }
     }
 
