@@ -12,12 +12,15 @@ import * as canonical from './canonical.mjs';
 import * as codec from './codec.mjs';
 import { compare, gone, report } from './compare.mjs';
 import * as expressions from './expressions.mjs';
+import * as host from './host.mjs';
 import { KNOWN } from './known.mjs';
 import * as patterns from './patterns.mjs';
 import { PORTS } from './ports.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(ROOT, 'fuzz', '.out');
+/** Many times what any port needs, and less than host.mjs's long texts take one whose work grows with their square. */
+const SECONDS = 60;
 const SCHEMA = join(OUT, 'schema.json');
 
 const { values: options } = parseArgs({
@@ -33,18 +36,20 @@ const unknown = names.filter((name) => !(name in PORTS));
 if (unknown.length > 0) throw new Error(`no port is named ${unknown.join(' or ')}; the ports are ${Object.keys(PORTS).join(', ')}`);
 if (names.length < 2) throw new Error('a difference needs at least two ports to compare');
 
-function execute(name, command) {
+function execute(name, command, seconds) {
   const swift = name === 'swift' && process.env.KANONAK_FUZZ_SWIFT;
   const [program, ...args] = swift ? [...swift.split(' '), ...command] : command;
   return new Promise((resolve, reject) => {
-    const child = spawn(program, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(program, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], timeout: seconds && seconds * 1000 });
     let said = '';
     child.stdout.on('data', (data) => (said += data));
     child.stderr.on('data', (data) => (said += data));
     child.on('error', (error) => reject(new Error(`${name}: ${program} didn't start: ${error.message}`)));
-    child.on('close', (code, signal) =>
-      code === 0 ? resolve() : reject(new Error(`${name}: ${command.join(' ')} ended with ${signal ?? `exit ${code}`}\n${said}`)),
-    );
+    child.on('close', (code, signal) => {
+      if (code === 0) resolve();
+      else if (child.killed) reject(new Error(`${name} hadn't answered every input after ${seconds} seconds, so some input takes it far too long`));
+      else reject(new Error(`${name}: ${command.join(' ')} ended with ${signal ?? `exit ${code}`}\n${said}`));
+    });
   });
 }
 
@@ -55,7 +60,7 @@ async function outcomes(name, inputs, count) {
   for (const command of PORTS[name].build) await execute(name, placed(command));
   const results = join(out, 'results.txt');
   rmSync(results, { force: true });
-  await execute(name, [...placed(PORTS[name].run), inputs, results, SCHEMA]);
+  await execute(name, [...placed(PORTS[name].run), inputs, results, SCHEMA], SECONDS);
   const lines = readFileSync(results, 'utf8').trimEnd().split('\n');
   if (lines.length !== count) throw new Error(`${name} gave ${lines.length} results for ${count} inputs`);
   return lines;
@@ -64,7 +69,7 @@ async function outcomes(name, inputs, count) {
 console.log(`seed ${seed}, ${options.count} inputs of each kind, ports ${names.join(', ')}`);
 mkdirSync(OUT, { recursive: true });
 writeFileSync(SCHEMA, JSON.stringify(codec.SCHEMA));
-const inputs = [canonical, codec, patterns, expressions].flatMap(({ generate }) => generate(seed, Number(options.count)));
+const inputs = [canonical, codec, patterns, expressions, host].flatMap(({ generate }) => generate(seed, Number(options.count)));
 const file = join(OUT, 'inputs.txt');
 writeFileSync(file, inputs.join('\n') + '\n');
 

@@ -2,16 +2,30 @@ import { createHash } from 'node:crypto';
 
 /** The line format every driver reads and writes: README.md's "What a driver does". */
 const decoded = (token) => Buffer.from(token.slice(1), 'hex').toString('utf8');
+const isText = (token) => /^x([0-9a-f]{2})*$/.test(token);
 
 export function readInput(line) {
   const [what, ...tokens] = line.split(' ');
-  const isText = (token) => /^x([0-9a-f]{2})*$/.test(token);
   return {
     kind: what === 'lexical' ? tokens[0] : what,
     text: tokens.filter(isText).map(decoded).join('\n'),
     json: isNode(what) ? new Terms(tokens.slice(what === 'package' || what === 'is' ? 1 : 0)).json() : undefined,
-    shown: isNode(what) ? shownNode(what, new Terms(tokens)) : isTree(what) ? `${what} ${shownExpression(new Terms(tokens))}` : [what, ...tokens.map((token) => (isText(token) ? visible(decoded(token)) : token))].join(' '),
+    shown: shownInput(what, tokens),
   };
+}
+
+function shownInput(what, tokens) {
+  if (isNode(what)) return shownNode(what, new Terms(tokens));
+  if (isTree(what)) return `${what} ${shownExpression(new Terms(tokens))}`;
+  if (what === 'concat') return `concat ${shownParts(new Terms(tokens))}`;
+  return [what, ...tokens.map((token) => (isText(token) ? visible(decoded(token)) : token))].join(' ');
+}
+
+function shownAnswer(kind, text) {
+  if (isTree(kind)) return shownTrace(new Terms(text.split(' ')));
+  if (isWire(kind)) return shownWire(new Terms(text.split(' ')));
+  if (kind === 'concat') return new Terms(text.split(' ')).term();
+  return visible(text);
 }
 
 const isNode = (kind) => ['package', 'write', 'read', 'is'].includes(kind);
@@ -24,7 +38,7 @@ export function readOutcome(outcome, kind) {
   const [value, hash] = outcome.split(' ');
   const text = decoded(value);
   const wrongHash = hash !== undefined && hash !== `sha256:${createHash('sha256').update(text, 'utf8').digest('hex')}`;
-  const shown = isTree(kind) ? shownTrace(new Terms(text.split(' '))) : isWire(kind) ? shownWire(new Terms(text.split(' '))) : visible(text);
+  const shown = shownAnswer(kind, text);
   const held = isWire(kind) ? text.split(' ').map((token) => (token[0] === 'x' ? decoded(token) : token)).join('\n') : text;
   return { text: held, wrongHash, shown: hash ? `${shown} ${hash}` : shown };
 }
@@ -121,6 +135,8 @@ function shownExpression(terms) {
   const closures = terms.many(() => `${terms.text()} = {${terms.many(() => `${localName(terms.text())}: ${terms.many(() => localName(terms.text())).join('+')}`).join(', ')}}`);
   return [terms.term(), ...bindings, ...closures].join('\n    where ');
 }
+
+const shownParts = (terms) => terms.many(() => `${localName(terms.text())} = ${terms.term()}`).join(', ');
 
 function shownTrace(terms) {
   const type = localName(terms.text());

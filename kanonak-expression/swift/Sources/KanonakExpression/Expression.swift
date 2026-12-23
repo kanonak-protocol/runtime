@@ -980,7 +980,8 @@ private func lowercasedWithFinalSigma(_ text: String) -> String {
         if scalar == capitalSigma && isWordFinal(scalars, i) {
             out.append(finalSigma)
         } else {
-            out.append(contentsOf: scalar.properties.lowercaseMapping.unicodeScalars)
+            // One at a time: appending a collection copies all of `out`, so a long text's time would grow with its square.
+            for mapped in scalar.properties.lowercaseMapping.unicodeScalars { out.append(mapped) }
         }
     }
     return String(out)

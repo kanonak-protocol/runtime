@@ -224,6 +224,11 @@ def result(line):
         return CODEC[what](reader)
     if what in ("evaluate", "near"):
         return evaluated(reader)
+    if what == "concat":
+        return encode(written(expression.concat(reader.many(lambda: expression.ConcatPart(text(reader.token()), reader.term())))))
+    if what == "normalize":
+        kind = text(reader.token())
+        return encode(expression.normalize(text(reader.token()), kind))
     package = canonical.Package(reader.many(lambda: canonical.Subject(text(reader.token()), reader.statements())))
     return f"{encode(canonical.canonical_form(package))} {canonical.canonical_hash(package)}"
 
@@ -232,7 +237,7 @@ def outcome(line):
     try:
         return result(line)
     except Exception as error:
-        refusal = expression.ExpressionError if line.startswith(("matches ", "evaluate ", "near ")) else ValueError
+        refusal = expression.ExpressionError if line.startswith(("matches ", "evaluate ", "near ", "normalize ", "concat ")) else ValueError
         return "!" if type(error) is refusal else f"?{type(error).__name__}"
 
 

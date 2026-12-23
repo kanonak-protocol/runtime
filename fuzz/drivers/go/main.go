@@ -255,11 +255,11 @@ func written(value expression.Value) string {
 		}
 		return fmt.Sprintf("d%016x", math.Float64bits(value))
 	case []expression.Value:
-		all := fmt.Sprintf("l %d", len(value))
+		all := []string{"l", strconv.Itoa(len(value))}
 		for _, item := range value {
-			all += " " + written(item)
+			all = append(all, written(item))
 		}
-		return all
+		return strings.Join(all, " ")
 	default:
 		panic(fmt.Sprintf("%T is no value", value))
 	}
@@ -270,11 +270,11 @@ func traced(trace *expression.TraceNode) string {
 	if trace.HasRefs {
 		left, right = hexed(trace.LeftRef), hexed(trace.RightRef)
 	}
-	all := fmt.Sprintf("%s %s %s %s %d", hexed(trace.Type), written(trace.Value), left, right, len(trace.Children))
+	all := []string{hexed(trace.Type), written(trace.Value), left, right, strconv.Itoa(len(trace.Children))}
 	for _, child := range trace.Children {
-		all += " " + traced(child)
+		all = append(all, traced(child))
 	}
-	return all
+	return strings.Join(all, " ")
 }
 
 const (
@@ -385,6 +385,23 @@ func result(line string) (outcome string) {
 	}
 	if what == "evaluate" || what == "near" {
 		return r.evaluated()
+	}
+	if what == "concat" {
+		list, err := expression.Concat(many(r, func() expression.ConcatPart {
+			return expression.ConcatPart{Type: r.text(), Value: r.term()}
+		}))
+		if err != nil {
+			return "!"
+		}
+		return encode(written(list))
+	}
+	if what == "normalize" {
+		kind := expression.NormalizeKind(r.text())
+		normalized, err := expression.Normalize(r.text(), kind)
+		if err != nil {
+			return "!"
+		}
+		return encode(normalized)
 	}
 	pkg := canonical.Package{Subjects: many(r, func() canonical.Subject {
 		uri := text(r.token())

@@ -9,6 +9,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -24,7 +25,9 @@ import org.kanonak.codec.CodecSchema;
 import org.kanonak.codec.JsonNumber;
 import org.kanonak.codec.PackageContext;
 import org.kanonak.expression.Expression;
+import org.kanonak.expression.Expression.ConcatPart;
 import org.kanonak.expression.Expression.ExpressionError;
+import org.kanonak.expression.Expression.NormalizeKind;
 import org.kanonak.expression.Expression.Ref;
 import org.kanonak.expression.Expression.TraceNode;
 
@@ -255,6 +258,11 @@ public final class Driver {
             default: break;
         }
         if (what.equals("evaluate") || what.equals("near")) return evaluated();
+        if (what.equals("concat")) return encode(written(Expression.concat(many(() -> new ConcatPart(text(), term())))));
+        if (what.equals("normalize")) {
+            NormalizeKind kind = NormalizeKind.of(text());
+            return encode(Expression.normalize(text(), kind));
+        }
         Package pkg = new Package(many(() -> new Subject(text(), statements())));
         return encode(CanonicalForm.serialize(pkg)) + " " + CanonicalForm.hash(pkg);
     }
@@ -263,7 +271,7 @@ public final class Driver {
         try {
             return new Driver(line).result();
         } catch (RuntimeException | StackOverflowError e) {
-            boolean expression = line.startsWith("matches ") || line.startsWith("evaluate ") || line.startsWith("near ");
+            boolean expression = Set.of("matches", "evaluate", "near", "normalize", "concat").contains(line.substring(0, line.indexOf(' ')));
             boolean refused = e.getClass() == (expression ? ExpressionError.class : IllegalArgumentException.class);
             return refused ? "!" : "?" + e.getClass().getSimpleName();
         }

@@ -220,6 +220,12 @@ internal sealed class Driver
             case "member": return Member();
         }
         if (what == "evaluate" || what == "near") return Evaluated();
+        if (what == "concat") return Encode(Written(Expr.Concat(Many(() => new ConcatPart(Text(), Term())))));
+        if (what == "normalize")
+        {
+            NormalizeKind kind = Expr.NormalizeKindNamed(Text());
+            return Encode(Expr.Normalize(Text(), kind));
+        }
         var package = new Package(Many(() => new Subject(Text(), Statements())));
         return Encode(CanonicalForm.Serialize(package)) + " " + CanonicalForm.Hash(package);
     }
@@ -232,7 +238,7 @@ internal sealed class Driver
             bool refused = line.Substring(0, line.IndexOf(' ')) switch
             {
                 "lexical" or "form" => e.GetType() == typeof(FormatException),
-                "matches" or "evaluate" or "near" => e.GetType() == typeof(ExpressionError),
+                "matches" or "evaluate" or "near" or "normalize" or "concat" => e.GetType() == typeof(ExpressionError),
                 _ => IsCodecRefusal(e),
             };
             return refused ? "!" : "?" + e.GetType().Name;
