@@ -41,7 +41,7 @@ let member = enum_member(&schema, "example.com/vocab@5.0.0/north");             
   `unsignedLong` and `int` and narrower are numbers. An embedded value whose class the schema doesn't
   hold is carried as given. `deserialize` judges the `Value`s it's given: without serde_json's
   `arbitrary_precision`, a number such as `1.0000000000000000001` is already the `f64` `1.0`, so a
-  caller that must refuse it parses with that feature. A JSON number past ±(2^53 − 1) for a wide integer, a number for a decimal, a string for a narrow integer, or a value outside its datatype's range is refused, ending `[json-number-form]`, as `codec-vectors-json-numbers.json` pins in every port.
+  caller that must refuse it parses with that feature. This crate turns on `float_roundtrip`, which Cargo applies to the whole program: without it, `serde_json` reads `8855166052220751.0` as `8855166052220750`. A JSON number past ±(2^53 − 1) for a wide integer, a number for a decimal, a string for a narrow integer, or a value outside its datatype's range is refused, ending `[json-number-form]`, as `codec-vectors-json-numbers.json` pins in every port.
 - The serde binding (3.0.0), for a generated struct's fields, so serde_json reads and writes them as
   `serialize` and `deserialize` do:
   - `Integer<D>`, an `integer` or one of its sign-restricted forms held as its canonical digits, where `D` is
