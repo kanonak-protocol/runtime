@@ -530,6 +530,25 @@
       "ops": [
         { "op": "uuid", "value": "01234567-89ab-cdef-0123-456789abcdef\n", "expectError": { "kind": "InvalidUuid" } }
       ]
+    },
+    {
+      "id": "w-err-uuid-hyphen-for-one-digit-first",
+      "description": "one hyphen in place of a digit leaves 31 digits, an odd number",
+      "ops": [
+        { "op": "uuid", "value": "-1234567-89ab-cdef-0123-456789abcdef", "expectError": { "kind": "InvalidUuid" } }
+      ]
+    },
+    {
+      "id": "w-err-uuid-hyphen-for-one-digit-middle",
+      "ops": [
+        { "op": "uuid", "value": "01234567-89ab-cdef-0123--56789abcdef", "expectError": { "kind": "InvalidUuid" } }
+      ]
+    },
+    {
+      "id": "w-err-uuid-hyphen-for-one-digit-last",
+      "ops": [
+        { "op": "uuid", "value": "01234567-89ab-cdef-0123-456789abcde-", "expectError": { "kind": "InvalidUuid" } }
+      ]
     }
   ]
 }
