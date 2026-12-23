@@ -432,9 +432,11 @@ jobs:
   # THE 1.x COMPATIBILITY GATE (runtime#29), Swift half: SwiftPM's API
   # digester compares every library product against the last root tag. The
   # root tag is one release train over all four products, so its declared
-  # version decides what may change. Xcode ships the digester, hence macOS.
+  # version decides what may change. It runs in test-swift's image, which ships
+  # the digester, since GitHub often has no Mac free (runtime#151). Only the
+  # digester runs in there: the image has no Python for the release plan.
   compat-swift:
-    runs-on: macos-26
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with: { fetch-depth: 0 }   # the baseline is the last root v* tag
@@ -443,11 +445,24 @@ jobs:
           allowed=$(python3 .github/scripts/release_plan.py swift-allowed)
           base=$(python3 .github/scripts/release_plan.py swift-baseline)
           if [ "$allowed" = breaking ] || [ -z "$base" ]; then echo "SKIP      swift         a new major line"; exit 0; fi
-          if swift package diagnose-api-breaking-changes "$base"; then
+          image=$(sed -nE 's/^    container: (swift:.*)$/\1/p' .github/workflows/release.yml)
+          [ -n "$image" ] || { echo "::error::test-swift names no swift container in release.yml, and the digester runs in the one it names"; exit 1; }
+          docker pull --quiet "$image"
+          # As the user who owns the clone, or git refuses to read the baseline from it.
+          if docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:$PWD" -w "$PWD" "$image" swift package diagnose-api-breaking-changes "$base"; then
             echo "OK        swift         no API break in any product against $base"
           else
             echo "::error::API BREAK in the Swift package against $base, but the declared version allows only '$allowed' (runtime#29). Restore compatibility, or release a new major."; exit 1
           fi
+
+  # The package promises macOS and iOS, and every job above builds it on Linux.
+  # Weekly, and gating nothing, since a Mac isn't always free (runtime#151).
+  build-swift-mac:
+    if: github.event_name == 'schedule'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - run: swift build
 
   # The 7th codec port: the Rust reference compiled to a wasm32-wasip2 component
   # behind the kanonak:codec WIT interface, driven through the SAME golden
