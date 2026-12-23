@@ -164,6 +164,24 @@
    "expected": "2"
   },
   {
+   "id": "integer-number-whole-near-2^53-with-fraction-token",
+   "field": "integer",
+   "json": "8855166052220751.0",
+   "expected": "8855166052220751"
+  },
+  {
+   "id": "integer-number-whole-with-two-fraction-digits",
+   "field": "integer",
+   "json": "-477365871627275.00",
+   "expected": "-477365871627275"
+  },
+  {
+   "id": "long-number-whole-near-2^53-with-fraction-token",
+   "field": "long",
+   "json": "7616004880820404.0",
+   "expected": "7616004880820404"
+  },
+  {
    "id": "integer-number-exponent",
    "field": "integer",
    "json": "1e3",
