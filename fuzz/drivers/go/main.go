@@ -382,6 +382,9 @@ func result(line string) (outcome string) {
 		return r.is()
 	case "member":
 		return r.member()
+	case "bind":
+		read := bindings[r.token()]
+		return read(r.text())
 	}
 	if what == "evaluate" || what == "near" {
 		return r.evaluated()

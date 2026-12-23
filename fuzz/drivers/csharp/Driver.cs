@@ -123,6 +123,15 @@ internal sealed class Driver
         }
     }
 
+    private static string WireOf(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.String => Hexed(value.GetString()),
+        JsonValueKind.Number => "j" + Encode(value.GetRawText()).Substring(1),
+        JsonValueKind.Array => string.Join(" ", value.EnumerateArray().Select(WireOf).Prepend("l " + value.GetArrayLength())),
+        JsonValueKind.Object => string.Join(" ", value.EnumerateObject().Select(field => $"{Hexed(field.Name)} {WireOf(field.Value)}").Prepend("o " + value.EnumerateObject().Count())),
+        _ => throw new InvalidOperationException($"no number is written as {value}"),
+    };
+
     private static CodecSchema schema;
 
     private static PackageContext PackageOf(string label) =>
@@ -218,6 +227,9 @@ internal sealed class Driver
             case "read": return Read();
             case "is": return Is();
             case "member": return Member();
+            case "bind":
+                var parts = Bindings.Bound(Token(), Text());
+                return parts == null ? "!" : Encode($"{Wire(parts.Value.Canonical)} {WireOf(parts.Value.Written)}");
         }
         if (what == "evaluate" || what == "near") return Evaluated();
         if (what == "concat") return Encode(Written(Expr.Concat(Many(() => new ConcatPart(Text(), Term())))));

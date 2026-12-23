@@ -61,7 +61,7 @@ jobs:
       - run: |
           python kanonak-canonical/python/conformance.py
           python kanonak-codec/python/conformance.py
-          python -m pip install --quiet pydantic==2.14.2
+          python -m pip install --quiet -r kanonak-codec/python/binding-requirements.txt
           python kanonak-codec/python/binding_conformance.py
           python kanonak-expression/python/conformance.py kanonak-expression/vectors
           python kanonak-wire/python/conformance.py kanonak-wire/vectors
@@ -284,15 +284,8 @@ jobs:
           if [ "$codecDependency" != "$(pomVersion ../java/pom.xml)" ]; then
             echo "::error::kanonak-codec-jackson depends on kanonak-codec '$codecDependency' but releases with $(pomVersion ../java/pom.xml): Maven compiles it against the codec its pom names, so its dependency moves with codec's version"; exit 1
           fi
-          jars="$RUNNER_TEMP/jackson"; mkdir -p "$jars"
-          fetch() {  # fetch <path under com/fasterxml/jackson/core> <sha256>
-            curl -sfL -o "$jars/${1##*/}" "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/$1"
-            echo "$2  $jars/${1##*/}" | sha256sum -c --quiet -
-          }
-          fetch jackson-core/2.22.4/jackson-core-2.22.4.jar 2d30c375cddea9657a1e1ef97547a2694b663b355facb4de53a097782b312d1a
-          fetch jackson-databind/2.22.4/jackson-databind-2.22.4.jar d4cbf8947087f305869826801913abdc50735a1fab2074a1993e7bc67ca974a3
-          fetch jackson-annotations/2.22/jackson-annotations-2.22.jar 21ddb598807d3a51a876704eb979d9296e1c6a6f47ab1826ff88c6d6a127a2d0
-          jackson="$jars/jackson-core-2.22.4.jar:$jars/jackson-databind-2.22.4.jar:$jars/jackson-annotations-2.22.jar"
+          sh jackson.sh "$RUNNER_TEMP/jackson"
+          jackson="$RUNNER_TEMP/jackson/*"
           javac -cp "$jackson" -d out ../../kanonak-canonical/java/src/main/java/org/kanonak/canonical/*.java ../java/src/main/java/org/kanonak/codec/*.java src/main/java/org/kanonak/codec/jackson/*.java conformance/JacksonConformance.java
           cp -r src/main/resources/. out/
           java -cp "out:$jackson" JacksonConformance
@@ -384,7 +377,7 @@ jobs:
           # kanonak-codec-jackson (runtime#56) releases with codec, at its version, and is gated against the
           # last version Maven Central serves of it. Before its first release there is none.
           jm=kanonak-codec-jackson
-          jackson="$RUNNER_TEMP/jackson/jackson-core-2.22.4.jar:$RUNNER_TEMP/jackson/jackson-databind-2.22.4.jar:$RUNNER_TEMP/jackson/jackson-annotations-2.22.jar"
+          jackson=$(printf '%s\n' "$RUNNER_TEMP"/jackson/*.jar | paste -sd:)
           code=$(curl -s -o "$tools/$jm-metadata.xml" -w '%{http_code}' -L "$central/$jm/maven-metadata.xml" || true)
           if [ "$code" = 404 ]; then
             echo "SKIP      java          $jm: not on Maven Central yet, so no release to break"
@@ -504,6 +497,7 @@ jobs:
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with: { distribution: temurin, java-version: "17.0.21+9" }
       - run: npm ci --no-audit --no-fund
+      - run: python -m pip install --quiet -r kanonak-codec/python/binding-requirements.txt
       - run: node --test fuzz/compare.test.mjs
       - name: every port gives the same answer to the same random inputs
         env:

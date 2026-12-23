@@ -8,6 +8,7 @@ export function readInput(line) {
   const [what, ...tokens] = line.split(' ');
   return {
     kind: what === 'lexical' ? tokens[0] : what,
+    field: what === 'bind' ? tokens[0] : undefined,
     text: tokens.filter(isText).map(decoded).join('\n'),
     json: isNode(what) ? new Terms(tokens.slice(what === 'package' || what === 'is' ? 1 : 0)).json() : undefined,
     shown: shownInput(what, tokens),
@@ -101,8 +102,11 @@ class Terms {
   }
 }
 
-/** `write` gives one JSON value, and `read` gives the extras' names, the node written again, and its canonical form. */
-const isWire = (kind) => kind === 'write' || kind === 'read';
+/**
+ * `write` gives one JSON value, `read` the extras' names, the node written again and its canonical form, and `bind` a
+ * field's value as its canonical text and the JSON it's written as.
+ */
+const isWire = (kind) => ['write', 'read', 'bind'].includes(kind);
 
 /** A JSON number's value, however it's written: `5`, `5.0` and `5e0` are one number, and so are `0` and `-0`. */
 function numberValue(token) {

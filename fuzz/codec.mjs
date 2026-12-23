@@ -79,7 +79,7 @@ export function tokens(value) {
 const CARRIER = { long: 'integer', normalizedString: 'string', token: 'string', langString: 'string' };
 const BOUNDS = [0n, 1n, 2n ** 7n, 2n ** 8n, 2n ** 15n, 2n ** 16n, 2n ** 31n, 2n ** 32n, 2n ** 53n, 2n ** 63n, 2n ** 64n];
 
-class Codec {
+export class Codec {
   constructor(seed) {
     this.canonical = new Canonical(seed);
     this.random = this.canonical.random;

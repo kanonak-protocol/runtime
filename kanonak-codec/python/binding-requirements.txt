@@ -1,0 +1,2 @@
+# What binding_conformance.py and the comparison (fuzz/) read JSON with.
+pydantic==2.14.2
