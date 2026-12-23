@@ -11,7 +11,7 @@ export const FIELDS = [...WIDE, 'decimal', ...NARROW, 'counts', 'amount'];
  * What isn't a number's JSON, or isn't JSON. Never `null`, which each language's own optional fields take, nor a comma
  * before a closing bracket, which Swift's JSONDecoder takes on Linux before any type of ours is asked.
  */
-const OTHERS = [
+export const OTHERS = [
   'true', 'false', '""', '" "', '[]', '{}', '["1"]', '{"value":"1"}', '01', '-01', '+1', '1.', '.5', '-', '- 1', '1 2', "'1'", '1_000', '0x1', '1n',
   'NaN', 'Infinity', '-Infinity', '"NaN"', '"1', '1"', 'True', '1e', '1e+', '1e999', '-1E400', '\uff11', '"\\u0031"', '"\\u002d1"', '"\\uff11"', '"1\\n"',
   '"1\\u0301"', '"\\t1"', '"+1"', '"1.0"', '"1e3"', '"0x1"', '"1_000"', '"-"', '"."', '"-0"', '"00"', '"-007"',
