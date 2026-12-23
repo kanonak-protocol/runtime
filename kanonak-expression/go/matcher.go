@@ -1,21 +1,28 @@
 package expression
 
 import (
+	"encoding/binary"
 	"fmt"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // The pattern language of Matches, compiled here rather than by package regexp, so that every port reads a pattern the
 // same way and tests it in time proportional to the text's length times the pattern's steps.
 //
 // A compiled pattern is a list of steps, each naming the steps that may follow it by their distance. A test keeps every
-// step it could be at, and moves them all on by one character at a time, so it never goes back over the text.
+// step it could be at, and moves them all on by one character at a time, so it never goes back over the text. Where a set
+// of steps leads is kept, so that the same characters again cost one look-up each.
 
 // maxSteps is the most steps a pattern has once its counts are written out: a{3} is three. A larger one is refused.
 const maxSteps = 10_000
+
+// maxKept is how much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts
+// afresh.
+const maxKept = 100_000
 
 type stepKind int
 
@@ -85,8 +92,6 @@ func members(written string) []member {
 	return result
 }
 
-func one(c rune) step { return step{ranges: []runeRange{{c, c}}} }
-
 func assert(a assertion) step { return step{kind: stepAssert, assertion: a} }
 
 func orSkip(distance int) step { return step{kind: stepOrSkip, distance: distance} }
@@ -111,12 +116,66 @@ func holds(ranges []runeRange, c rune) bool {
 	return at < len(ranges) && ranges[at].low <= c
 }
 
+func (s *step) takes(c rune) bool { return holds(s.ranges, c) != s.negated }
+
+// whole is a whole text of one repeated character, such as a length limit, ^.{0,4000}$: its count has no limit.
+type whole struct {
+	step        step
+	least, most int
+}
+
+func (w *whole) matches(input string) bool {
+	count := 0
+	for _, c := range input {
+		if count++; count > w.most && w.most != unbounded || !w.step.takes(c) {
+			return false
+		}
+	}
+	return count >= w.least
+}
+
 type compiler struct {
 	pattern          string
 	characters       []rune
 	at               int
 	flags            string
 	classHeldBracket bool
+	// edges is where each of the pattern's ranges starts, and the character after each ends.
+	edges []rune
+}
+
+func (c *compiler) addEdges(ranges []runeRange) {
+	for _, r := range ranges {
+		c.edges = append(c.edges, r.low, r.high+1)
+	}
+}
+
+func (c *compiler) takeOf(ranges []runeRange, negated bool) step {
+	if strings.Contains(c.flags, "i") {
+		ranges = inEveryCase(ranges)
+	}
+	c.addEdges(ranges)
+	return step{ranges: ranges, negated: negated}
+}
+
+func (c *compiler) one(character rune) step {
+	return c.takeOf([]runeRange{{character, character}}, false)
+}
+
+// readWhole reads the pattern as a whole, or gives nil and reads nothing.
+func (c *compiler) readWhole() *whole {
+	start := c.at
+	if !strings.Contains(c.flags, "m") && c.take('^') && !strings.ContainsRune("*+?{(|)", c.peek()) && c.peek() != noRune {
+		if read := c.readOne(); read.kind == stepTake && c.peek() != noRune && strings.ContainsRune("*+?{", c.peek()) {
+			least, most := c.readCount()
+			if c.take('$') && c.peek() == noRune {
+				return &whole{read, least, most}
+			}
+		}
+	}
+	c.at = start
+	c.classHeldBracket = false
+	return nil
 }
 
 func (c *compiler) refuse(format string, args ...interface{}) {
@@ -337,9 +396,9 @@ func (c *compiler) readOne() step {
 	case next == '$':
 		return assert(atEnd)
 	case next == '.' && strings.Contains(c.flags, "s"):
-		return step{negated: true}
+		return c.takeOf(nil, true)
 	case next == '.':
-		return step{ranges: []runeRange{{'\n', '\n'}}, negated: true}
+		return c.takeOf(lineFeed, true)
 	case next == '[':
 		return c.readClass()
 	case next == '\\':
@@ -347,7 +406,7 @@ func (c *compiler) readOne() step {
 	case next == ']' && c.classHeldBracket:
 		c.refuse(`']' after a character class that holds '[' (write \[ and \])`)
 	}
-	return one(next)
+	return c.one(next)
 }
 
 func (c *compiler) readEscape() step {
@@ -362,12 +421,12 @@ func (c *compiler) readEscape() step {
 		c.refuse(`\- outside a character class`)
 	case 'd', 'w', 's':
 		c.at++
-		return step{ranges: c.ranges(members(shorthands[next]))}
+		return c.takeOf(c.ranges(members(shorthands[next])), false)
 	case 'D', 'W', 'S':
 		c.at++
-		return step{ranges: c.ranges(members(shorthands[next+'a'-'A'])), negated: true}
+		return c.takeOf(c.ranges(members(shorthands[next+'a'-'A'])), true)
 	}
-	return one(c.readEscaped())
+	return c.one(c.readEscaped())
 }
 
 // readEscaped reads the character an escape stands for, after its backslash: a control, \xHH, or punctuation.
@@ -437,7 +496,7 @@ func (c *compiler) readClass() step {
 	}
 	c.classHeldBracket = c.classHeldBracket || holdsBracket
 	c.at++
-	return step{ranges: c.ranges(written), negated: negated}
+	return c.takeOf(c.ranges(written), negated)
 }
 
 func (c *compiler) readClassEscape() []member {
@@ -470,7 +529,7 @@ func (c *compiler) ranges(written []member) []runeRange {
 	return merged(result)
 }
 
-// cases gives every character's letters of the other cases, itself among them, by Unicode's simple case folding.
+// cases gives every character that has other cases, with all of them, by Unicode's simple case folding.
 var cases = sync.OnceValue(func() map[rune][]rune {
 	same := map[rune][]rune{}
 	for _, run := range folding {
@@ -493,89 +552,212 @@ var cases = sync.OnceValue(func() map[rune][]rune {
 	return result
 })
 
-func isWord(text []rune, at int) bool {
-	if at < 0 || at >= len(text) {
-		return false
+func inEveryCase(ranges []runeRange) []runeRange {
+	result := slices.Clone(ranges)
+	add := func(letters []rune) {
+		for _, letter := range letters {
+			result = append(result, runeRange{letter, letter})
+		}
 	}
-	c := text[at]
-	return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c == '_' || c >= 'a' && c <= 'z'
+	for _, r := range ranges {
+		if int(r.high-r.low) < len(cases()) {
+			for c := r.low; c <= r.high; c++ {
+				add(cases()[c])
+			}
+			continue
+		}
+		for c, same := range cases() {
+			if r.low <= c && c <= r.high {
+				add(same)
+			}
+		}
+	}
+	return merged(result)
 }
 
-func isTrue(a assertion, text []rune, at int) bool {
+var lineFeed = []runeRange{{'\n', '\n'}}
+var wordRanges = []runeRange{{'0', '9'}, {'A', 'Z'}, {'_', '_'}, {'a', 'z'}}
+
+// neighbour is what an assertion asks of the character beside it, or the edge where there is none.
+type neighbour byte
+
+const (
+	edgeThere neighbour = iota
+	lineFeedThere
+	wordThere
+	otherThere
+)
+
+func neighbourOf(c rune) neighbour {
+	switch {
+	case c == noRune:
+		return edgeThere
+	case c == '\n':
+		return lineFeedThere
+	case holds(wordRanges, c):
+		return wordThere
+	}
+	return otherThere
+}
+
+func isTrue(a assertion, before, after neighbour) bool {
 	switch a {
 	case atStart:
-		return at == 0
+		return before == edgeThere
 	case atEnd:
-		return at == len(text)
+		return after == edgeThere
 	case atLineStart:
-		return at == 0 || text[at-1] == '\n'
+		return before == edgeThere || before == lineFeedThere
 	case atLineEnd:
-		return at == len(text) || text[at] == '\n'
+		return after == edgeThere || after == lineFeedThere
 	default:
-		return (isWord(text, at-1) != isWord(text, at)) == (a == atBoundary)
+		return ((before == wordThere) != (after == wordThere)) == (a == atBoundary)
 	}
+}
+
+// matchState is every step a test could be at between two characters, and where each kind of character leads from there.
+type matchState struct {
+	steps  []int
+	before neighbour
+	next   []*matchState
+}
+
+var matched = &matchState{}
+
+// matchStates is what a pattern keeps between tests. One test at a time uses it.
+type matchStates struct {
+	byKey map[string]*matchState
+	size  int
+}
+
+type matcher struct {
+	steps []step
+	// lowest is the lowest character of each kind: the pattern tells no two characters of one kind apart.
+	lowest []rune
+	ascii  [128]int
+	// kept is nil while a test uses it, so another at the same time starts its own.
+	kept atomic.Pointer[matchStates]
+}
+
+func newMatcher(steps []step, edges []rune) *matcher {
+	slices.Sort(edges)
+	m := &matcher{steps: steps, lowest: slices.Compact(edges)}
+	for c := range m.ascii {
+		m.ascii[c] = m.kindOf(rune(c))
+	}
+	return m
+}
+
+func (m *matcher) kindOf(c rune) int {
+	return sort.Search(len(m.lowest), func(i int) bool { return m.lowest[i] > c }) - 1
+}
+
+func (m *matcher) matches(input string) bool {
+	states := m.kept.Swap(nil)
+	if states == nil {
+		states = &matchStates{byKey: map[string]*matchState{}}
+	}
+	defer m.kept.Store(states)
+	state := m.stateOf(states, []int{0}, edgeThere)
+	move := func(kind int) {
+		if next := state.next[kind]; next != nil {
+			state = next
+		} else {
+			state = m.advance(states, state, kind)
+		}
+	}
+	for _, c := range input {
+		if c < 128 {
+			move(m.ascii[c])
+		} else {
+			move(m.kindOf(c))
+		}
+		if state == matched {
+			return true
+		}
+	}
+	move(len(m.lowest))
+	return state == matched
+}
+
+func (m *matcher) stateOf(states *matchStates, steps []int, before neighbour) *matchState {
+	key := []byte{byte(before)}
+	for _, i := range steps {
+		key = binary.LittleEndian.AppendUint16(key, uint16(i))
+	}
+	state := states.byKey[string(key)]
+	if state == nil {
+		state = &matchState{steps, before, make([]*matchState, len(m.lowest)+1)}
+		states.byKey[string(key)] = state
+		states.size += len(steps) + len(state.next)
+	}
+	return state
+}
+
+func (m *matcher) advance(states *matchStates, state *matchState, kind int) *matchState {
+	c := noRune
+	if kind < len(m.lowest) {
+		c = m.lowest[kind]
+	}
+	after := neighbourOf(c)
+	reached, atEnd := m.reach(state, after)
+	if atEnd {
+		state.next[kind] = matched
+		return matched
+	}
+	following := []int{0}
+	for _, i := range reached {
+		if c != noRune && m.steps[i].takes(c) {
+			following = append(following, i+1)
+		}
+	}
+	slices.Sort(following)
+	if states.size > maxKept {
+		*states = matchStates{byKey: map[string]*matchState{}}
+		return m.stateOf(states, following, after)
+	}
+	state.next[kind] = m.stateOf(states, following, after)
+	return state.next[kind]
+}
+
+// reach gives each step that takes a character and is reached from a state, or true where the pattern's end is.
+func (m *matcher) reach(state *matchState, after neighbour) (reached []int, atEnd bool) {
+	seen := make([]bool, len(m.steps)+1)
+	pending := slices.Clone(state.steps)
+	for len(pending) > 0 {
+		i := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[i] {
+			continue
+		}
+		seen[i] = true
+		if i == len(m.steps) {
+			return nil, true
+		}
+		switch s := &m.steps[i]; s.kind {
+		case stepTake:
+			reached = append(reached, i)
+		case stepSkip:
+			pending = append(pending, i+s.distance)
+		case stepOrSkip:
+			pending = append(pending, i+s.distance, i+1)
+		case stepAssert:
+			if isTrue(s.assertion, state.before, after) {
+				pending = append(pending, i+1)
+			}
+		}
+	}
+	return reached, false
 }
 
 // compilePattern compiles a pattern to its test, or raises an *Error naming what puts it outside the subset.
 func compilePattern(pattern string) func(input string) bool {
-	c := &compiler{pattern: pattern, characters: []rune(pattern)}
+	c := &compiler{pattern: pattern, characters: []rune(pattern), edges: []rune{0}}
 	c.readFlags()
-	steps := c.readAlternatives()
-	ignoresCase := strings.Contains(c.flags, "i")
-	return func(input string) bool {
-		text := []rune(input)
-		// Marks the last position each step was reached at, plus one, so that a new one is unmarked.
-		reachedAt := make([]int, len(steps)+1)
-		var pending []int
-		// reach adds each step that takes a character and is reached from `from`; true where the pattern's end is.
-		reach := func(from, at int, into *[]int) bool {
-			pending = append(pending[:0], from)
-			for len(pending) > 0 {
-				i := pending[len(pending)-1]
-				pending = pending[:len(pending)-1]
-				if reachedAt[i] == at+1 {
-					continue
-				}
-				reachedAt[i] = at + 1
-				if i == len(steps) {
-					return true
-				}
-				switch s := &steps[i]; s.kind {
-				case stepTake:
-					*into = append(*into, i)
-				case stepSkip:
-					pending = append(pending, i+s.distance)
-				case stepOrSkip:
-					pending = append(pending, i+s.distance, i+1)
-				case stepAssert:
-					if isTrue(s.assertion, text, at) {
-						pending = append(pending, i+1)
-					}
-				}
-			}
-			return false
-		}
-		takes := func(s *step, c rune) bool {
-			if letters := []rune(nil); ignoresCase {
-				if letters = cases()[c]; letters != nil {
-					return slices.ContainsFunc(letters, func(l rune) bool { return holds(s.ranges, l) }) != s.negated
-				}
-			}
-			return holds(s.ranges, c) != s.negated
-		}
-		var current, following []int
-		for at, c := range text {
-			if reach(0, at, &current) {
-				return true
-			}
-			following = following[:0]
-			for _, i := range current {
-				if takes(&steps[i], c) && reach(i+1, at+1, &following) {
-					return true
-				}
-			}
-			current, following = following, current
-		}
-		return reach(0, len(text), &current)
+	c.addEdges(lineFeed)
+	c.addEdges(wordRanges)
+	if read := c.readWhole(); read != nil {
+		return read.matches
 	}
+	return newMatcher(c.readAlternatives(), c.edges).matches
 }

@@ -497,10 +497,9 @@ private func matchesPattern(_ input: String, _ pattern: String) throws -> Bool {
 /// test holds no state between calls, and may be called from several threads
 /// at once.
 public func compileMatches(_ pattern: String) throws -> (String) -> Bool {
-    let matcher = try Matcher(pattern) { what in
+    try compilePattern(pattern) { what in
         ExpressionError("Matches pattern is outside the pinned regex subset (\(what)): \(pattern)")
     }
-    return matcher.matches
 }
 
 /// Test `input` against `pattern` exactly as `tx.Matches` evaluates it: the

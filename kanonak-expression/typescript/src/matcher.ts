@@ -6,6 +6,7 @@ import { FOLDING } from './folding.js';
  *
  * A compiled pattern is a list of steps, each naming the steps that may follow it by their distance. A test keeps
  * every step it could be at, and moves them all on by one character at a time, so it never goes back over the text.
+ * Where a set of steps leads is kept, so that the same characters again cost one look-up each.
  */
 type Assertion = 'start' | 'end' | 'lineStart' | 'lineEnd' | 'boundary' | 'notBoundary';
 type Range = readonly [low: number, high: number];
@@ -16,25 +17,16 @@ type Step =
   | { readonly kind: 'orSkip'; readonly distance: number }
   | { readonly kind: 'skip'; readonly distance: number };
 
-const take = (ranges: readonly Range[], negated = false): Take => ({ kind: 'take', ranges, negated });
-const one = (c: number): Take => take([[c, c]]);
 const assert = (assertion: Assertion): Step => ({ kind: 'assert', assertion });
 const orSkip = (distance: number): Step => ({ kind: 'orSkip', distance });
 const skip = (distance: number): Step => ({ kind: 'skip', distance });
 
 /** A pattern's steps once its counts are written out: `a{3}` is three. A larger one is refused. */
-export const MAX_STEPS = 10_000;
+const MAX_STEPS = 10_000;
+/** How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh. */
+const MAX_KEPT = 100_000;
 
 const point = (character: string): number => character.codePointAt(0)!;
-const points = (text: string): number[] => {
-  const result: number[] = [];
-  for (let i = 0; i < text.length; i++) {
-    const c = text.codePointAt(i)!;
-    if (c > 0xffff) i++;
-    result.push(c);
-  }
-  return result;
-};
 const LINE_FEED = point('\n');
 const DIGITS = '0-9';
 const WORD = '0-9A-Za-z_';
@@ -68,7 +60,12 @@ function holds(ranges: readonly Range[], c: number): boolean {
   return low < ranges.length && ranges[low]![0] <= c;
 }
 
+/** A whole text of one repeated character, such as a length limit, `^.{0,4000}$`: its count has no limit. */
+type Whole = { readonly take: Take; readonly least: number; readonly most: number | undefined };
+
 class Compiler {
+  /** Where one of the pattern's ranges starts, or the character after one ends. */
+  readonly edges = new Set([0, LINE_FEED, LINE_FEED + 1]);
   private readonly characters: string[];
   private at = 0;
   private flags = '';
@@ -78,9 +75,30 @@ class Compiler {
     this.characters = [...pattern];
   }
 
-  compile(): { steps: Step[]; ignoresCase: boolean } {
+  compile(): Whole | Step[] {
     this.readFlags();
-    return { steps: this.readAlternatives(), ignoresCase: this.flags.includes('i') };
+    for (const [low, high] of WORD_RANGES) this.edges.add(low).add(high + 1);
+    return this.readWhole() ?? this.readAlternatives();
+  }
+
+  private readWhole(): Whole | undefined {
+    const start = this.at;
+    if (!this.flags.includes('m') && this.take('^') && this.next !== undefined && !'*+?{(|)'.includes(this.next)) {
+      const step = this.readOne();
+      if (step.kind === 'take' && this.next !== undefined && '*+?{'.includes(this.next)) {
+        const [least, most] = this.readCount();
+        if (this.take('$') && this.next === undefined) return { take: step, least, most };
+      }
+    }
+    this.at = start;
+    this.classHeldBracket = false;
+    return undefined;
+  }
+
+  private takeOf(ranges: readonly Range[], negated = false): Take {
+    const all = this.flags.includes('i') ? inEveryCase(ranges) : ranges;
+    for (const [low, high] of all) this.edges.add(low).add(high + 1);
+    return { kind: 'take', ranges: all, negated };
   }
 
   private get next(): string | undefined {
@@ -219,14 +237,14 @@ class Compiler {
     switch (c) {
       case '^': return assert(lines ? 'lineStart' : 'start');
       case '$': return assert(lines ? 'lineEnd' : 'end');
-      case '.': return take(this.flags.includes('s') ? [] : [[LINE_FEED, LINE_FEED]], true);
+      case '.': return this.takeOf(this.flags.includes('s') ? [] : [[LINE_FEED, LINE_FEED]], true);
       case '[': return this.readClass();
       case '\\': return this.readEscape();
       case ']':
         if (this.classHeldBracket) this.refuse("']' after a character class that holds '[' (write \\[ and \\])");
         break;
     }
-    return one(point(c));
+    return this.takeOf([[point(c), point(c)]]);
   }
 
   private readEscape(): Step {
@@ -239,9 +257,10 @@ class Compiler {
     const shorthand = c !== undefined && SHORTHANDS[c.toLowerCase()];
     if (shorthand) {
       this.at++;
-      return take(this.ranges(members(shorthand)), c !== c.toLowerCase());
+      return this.takeOf(this.ranges(members(shorthand)), c !== c.toLowerCase());
     }
-    return one(this.readEscaped());
+    const escaped = this.readEscaped();
+    return this.takeOf([[escaped, escaped]]);
   }
 
   /** The character an escape stands for, after its backslash: a control, `\xHH`, or punctuation. */
@@ -277,7 +296,7 @@ class Compiler {
     if (holdsBracket && this.characters[start] === ']') this.refuse("a character class that starts with ']' and holds '['");
     this.classHeldBracket ||= holdsBracket;
     this.at++;
-    return take(this.ranges(written), negated);
+    return this.takeOf(this.ranges(written), negated);
   }
 
   private readClassEscape(): Member[] {
@@ -306,75 +325,154 @@ class Compiler {
   }
 }
 
-/** Every character's letters of the other cases, itself among them, by Unicode's simple case folding. */
+/** Every character that has other cases, with all of them, by Unicode's simple case folding. */
 let cases: Map<number, number[]> | undefined;
-function casesOf(c: number): readonly number[] {
-  if (!cases) {
-    cases = new Map();
-    for (const [first, count, step, distance] of FOLDING) {
-      for (let i = 0; i < count; i++) {
-        const letter = first + i * step;
-        const folded = letter - distance;
-        const same = cases.get(folded) ?? [folded];
-        same.push(letter);
-        cases.set(folded, same).set(letter, same);
-      }
+function readCases(): Map<number, number[]> {
+  const read = new Map<number, number[]>();
+  for (const [first, count, step, distance] of FOLDING) {
+    for (let i = 0; i < count; i++) {
+      const letter = first + i * step;
+      const folded = letter - distance;
+      const same = read.get(folded) ?? [folded];
+      same.push(letter);
+      read.set(folded, same).set(letter, same);
     }
   }
-  return cases.get(c) ?? [c];
+  return read;
+}
+
+function inEveryCase(ranges: readonly Range[]): Range[] {
+  cases ??= readCases();
+  const result = [...ranges];
+  const add = (letters: readonly number[] = []): void => { for (const c of letters) result.push([c, c]); };
+  for (const [low, high] of ranges) {
+    if (high - low < cases.size) for (let c = low; c <= high; c++) add(cases.get(c));
+    else for (const [c, same] of cases) if (low <= c && c <= high) add(same);
+  }
+  return merged(result);
 }
 
 const WORD_RANGES: readonly Range[] = [[48, 57], [65, 90], [95, 95], [97, 122]];
-const isWord = (c: number | undefined): boolean => c !== undefined && holds(WORD_RANGES, c);
 
-function isTrue(assertion: Assertion, text: readonly number[], at: number): boolean {
+/** What an assertion asks of the character beside it, or `edge` where there is none. */
+type Neighbour = 'edge' | 'lineFeed' | 'word' | 'other';
+const neighbour = (c: number | undefined): Neighbour =>
+  c === undefined ? 'edge' : c === LINE_FEED ? 'lineFeed' : holds(WORD_RANGES, c) ? 'word' : 'other';
+
+function isTrue(assertion: Assertion, before: Neighbour, after: Neighbour): boolean {
   switch (assertion) {
-    case 'start': return at === 0;
-    case 'end': return at === text.length;
-    case 'lineStart': return at === 0 || text[at - 1] === LINE_FEED;
-    case 'lineEnd': return at === text.length || text[at] === LINE_FEED;
-    case 'boundary': return isWord(text[at - 1]) !== isWord(text[at]);
-    case 'notBoundary': return isWord(text[at - 1]) === isWord(text[at]);
+    case 'start': return before === 'edge';
+    case 'end': return after === 'edge';
+    case 'lineStart': return before === 'edge' || before === 'lineFeed';
+    case 'lineEnd': return after === 'edge' || after === 'lineFeed';
+    case 'boundary': return (before === 'word') !== (after === 'word');
+    case 'notBoundary': return (before === 'word') === (after === 'word');
   }
+}
+
+const takes = (step: Take, c: number): boolean => holds(step.ranges, c) !== step.negated;
+
+/** Every step a test could be at between two characters, and where each kind of character leads from there. */
+type State = { readonly steps: readonly number[]; readonly before: Neighbour; readonly next: (State | undefined)[] };
+const MATCHED: State = { steps: [], before: 'edge', next: [] };
+
+class Matcher {
+  /** The lowest character of each kind: the pattern tells no two characters of one kind apart. */
+  private readonly lowest: readonly number[];
+  private readonly ascii: Uint16Array;
+  private readonly states = new Map<string, State>();
+  private kept = 0;
+
+  constructor(private readonly steps: readonly Step[], edges: Set<number>) {
+    this.lowest = [...edges].sort((a, b) => a - b);
+    this.ascii = Uint16Array.from({ length: 128 }, (_, c) => this.kindOf(c));
+  }
+
+  matches(input: string): boolean {
+    let state = this.stateOf([0], 'edge');
+    for (let i = 0; i < input.length; i++) {
+      let c = input.charCodeAt(i);
+      if (c >= 0xd800 && (c = input.codePointAt(i)!) > 0xffff) i++;
+      const kind = c < 128 ? this.ascii[c]! : this.kindOf(c);
+      state = state.next[kind] ?? this.advance(state, kind);
+      if (state === MATCHED) return true;
+    }
+    const end = this.lowest.length;
+    return (state.next[end] ?? this.advance(state, end)) === MATCHED;
+  }
+
+  private kindOf(c: number): number {
+    let low = 0;
+    let high = this.lowest.length;
+    while (high - low > 1) {
+      const middle = (low + high) >> 1;
+      if (this.lowest[middle]! <= c) low = middle;
+      else high = middle;
+    }
+    return low;
+  }
+
+  private stateOf(steps: readonly number[], before: Neighbour): State {
+    const key = `${before}${steps.join()}`;
+    let state = this.states.get(key);
+    if (!state) {
+      state = { steps, before, next: new Array(this.lowest.length + 1).fill(undefined) };
+      this.states.set(key, state);
+      this.kept += steps.length + state.next.length;
+    }
+    return state;
+  }
+
+  private advance(state: State, kind: number): State {
+    const c = this.lowest[kind];
+    const after = neighbour(c);
+    const reached = this.reach(state, after);
+    if (reached === undefined) return (state.next[kind] = MATCHED);
+    const following = c === undefined ? [] : reached.filter((i) => takes(this.steps[i] as Take, c)).map((i) => i + 1);
+    const steps = [0, ...following.sort((a, b) => a - b)];
+    if (this.kept <= MAX_KEPT) return (state.next[kind] = this.stateOf(steps, after));
+    this.states.clear();
+    this.kept = 0;
+    return this.stateOf(steps, after);
+  }
+
+  /** Each step that takes a character and is reached from a state, or undefined where the pattern's end is. */
+  private reach({ steps, before }: State, after: Neighbour): number[] | undefined {
+    const reached: number[] = [];
+    const seen = new Uint8Array(this.steps.length + 1);
+    const pending = [...steps];
+    while (pending.length > 0) {
+      const i = pending.pop()!;
+      if (seen[i]) continue;
+      seen[i] = 1;
+      if (i === this.steps.length) return undefined;
+      const step = this.steps[i]!;
+      switch (step.kind) {
+        case 'take': reached.push(i); break;
+        case 'skip': pending.push(i + step.distance); break;
+        case 'orSkip': pending.push(i + step.distance, i + 1); break;
+        case 'assert': if (isTrue(step.assertion, before, after)) pending.push(i + 1);
+      }
+    }
+    return reached;
+  }
+}
+
+function isWhole({ take, least, most = Infinity }: Whole, input: string): boolean {
+  let count = 0;
+  for (let i = 0; i < input.length && count <= most; i++, count++) {
+    const c = input.codePointAt(i)!;
+    if (c > 0xffff) i++;
+    if (!takes(take, c)) return false;
+  }
+  return least <= count && count <= most;
 }
 
 /** Compiles a pattern to its test, or calls `refuse` with what puts it outside the subset. */
 export function compilePattern(pattern: string, refuse: (what: string) => never): (input: string) => boolean {
-  const { steps, ignoresCase } = new Compiler(pattern, refuse).compile();
-  const takes = (step: Take, c: number): boolean =>
-    (ignoresCase ? casesOf(c).some((letter) => holds(step.ranges, letter)) : holds(step.ranges, c)) !== step.negated;
-  return (input) => {
-    const text = points(input);
-    const reachedAt = new Int32Array(steps.length + 1).fill(-1);
-    const pending: number[] = [];
-    /** Adds each step that takes a character and is reached from `from`; true where the pattern's end is. */
-    const reach = (from: number, at: number, into: number[]): boolean => {
-      pending.length = 0;
-      pending.push(from);
-      while (pending.length > 0) {
-        const i = pending.pop()!;
-        if (reachedAt[i] === at) continue;
-        reachedAt[i] = at;
-        if (i === steps.length) return true;
-        const step = steps[i]!;
-        switch (step.kind) {
-          case 'take': into.push(i); break;
-          case 'skip': pending.push(i + step.distance); break;
-          case 'orSkip': pending.push(i + step.distance, i + 1); break;
-          case 'assert': if (isTrue(step.assertion, text, at)) pending.push(i + 1);
-        }
-      }
-      return false;
-    };
-    let current: number[] = [];
-    let following: number[] = [];
-    for (let at = 0; ; at++) {
-      if (reach(0, at, current)) return true;
-      if (at === text.length) return false;
-      const c = text[at]!;
-      for (const i of current) if (takes(steps[i] as Take, c) && reach(i + 1, at + 1, following)) return true;
-      [current, following] = [following, current];
-      following.length = 0;
-    }
-  };
+  const compiler = new Compiler(pattern, refuse);
+  const compiled = compiler.compile();
+  if ('take' in compiled) return (input) => isWhole(compiled, input);
+  const matcher = new Matcher(compiled, compiler.edges);
+  return (input) => matcher.matches(input);
 }

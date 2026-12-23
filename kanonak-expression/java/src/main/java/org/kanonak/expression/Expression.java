@@ -375,9 +375,8 @@ public final class Expression {
      * @throws ExpressionError when the pattern is outside the pinned subset
      */
     public static Predicate<String> compileMatches(String pattern) {
-        Matcher matcher = Matcher.compile(pattern, what ->
+        return Matcher.compile(pattern, what ->
             err("Matches pattern is outside the pinned regex subset (" + what + "): " + pattern));
-        return matcher::matches;
     }
 
     /**

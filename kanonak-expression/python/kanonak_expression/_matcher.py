@@ -2,17 +2,21 @@
 way and tests it in time proportional to the text's length times the pattern's steps.
 
 A compiled pattern is a list of steps, each naming the steps that may follow it by their distance. A test keeps every
-step it could be at, and moves them all on by one character at a time, so it never goes back over the text."""
+step it could be at, and moves them all on by one character at a time, so it never goes back over the text. Where a set
+of steps leads is kept, so that the same characters again cost one look-up each."""
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from functools import lru_cache
-from typing import Callable, Dict, List, NamedTuple, NoReturn, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, List, NamedTuple, NoReturn, Optional, Sequence, Set, Tuple, Union
 
 from ._folding import FOLDING
 
 MAX_STEPS = 10_000
 """A pattern's steps once its counts are written out: ``a{3}`` is three. A larger one is refused."""
+
+_MAX_KEPT = 100_000
+"""How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh."""
 
 _DIGITS = "0-9"
 _WORD = "0-9A-Za-z_"
@@ -21,7 +25,10 @@ _SHORTHANDS = {"d": _DIGITS, "w": _WORD, "s": _SPACE}
 _CONTROLS = {"n": "\n", "r": "\r", "t": "\t", "f": "\f", "v": "\v"}
 _PUNCTUATION = frozenset(".*+?()[]{}|^$\\/")
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
-_WORD_CHARACTERS = frozenset("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz")
+_Range = Tuple[str, str]
+_LINE_FEED: List[_Range] = [("\n", "\n")]
+_WORD_RANGES: List[_Range] = [("0", "9"), ("A", "Z"), ("_", "_"), ("a", "z")]
+_WORD_CHARACTERS = frozenset(chr(c) for low, high in _WORD_RANGES for c in range(ord(low), ord(high) + 1))
 
 
 class _Take(NamedTuple):
@@ -32,6 +39,9 @@ class _Take(NamedTuple):
     def holds(self, c: str) -> bool:
         at = bisect_left(self.highs, c)
         return at < len(self.highs) and self.lows[at] <= c
+
+    def takes(self, c: str) -> bool:
+        return self.holds(c) != self.negated
 
 
 class _Assert(NamedTuple):
@@ -61,8 +71,17 @@ def _members(written: str) -> List[_Member]:
     return [_Member(c, "dash" if c == "-" else "plain") for c in written]
 
 
-def _one(c: str) -> _Take:
-    return _Take((c,), (c,), False)
+class _Whole(NamedTuple):
+    """A whole text of one repeated character, such as a length limit, ``^.{0,4000}$``: its count has no limit."""
+
+    step: _Take
+    least: int
+    most: Optional[int]
+
+    def matches(self, text: str) -> bool:
+        if len(text) < self.least or self.most is not None and len(text) > self.most:
+            return False
+        return all(self.step.takes(c) for c in set(text))
 
 
 class _Compiler:
@@ -72,10 +91,35 @@ class _Compiler:
         self._at = 0
         self._flags = ""
         self._class_held_bracket = False
+        self.edges: Set[int] = {0}
+        """Where one of the pattern's ranges starts, or the character after one ends."""
 
-    def compile(self) -> Tuple[List[_Step], bool]:
+    def compile(self) -> Union[_Whole, List[_Step]]:
         self._read_flags()
-        return self._read_alternatives(), "i" in self._flags
+        self._add_edges(_LINE_FEED)
+        self._add_edges(_WORD_RANGES)
+        return self._read_whole() or self._read_alternatives()
+
+    def _read_whole(self) -> Optional[_Whole]:
+        start = self._at
+        if "m" not in self._flags and self._take("^") and self._next() not in (None, *"*+?{(|)"):
+            step = self._read_one()
+            if isinstance(step, _Take) and self._next() in ("*", "+", "?", "{"):
+                least, most = self._read_count()
+                if self._take("$") and self._next() is None:
+                    return _Whole(step, least, most)
+        self._at = start
+        self._class_held_bracket = False
+        return None
+
+    def _add_edges(self, ranges: Sequence[_Range]) -> None:
+        for low, high in ranges:
+            self.edges |= {ord(low), ord(high) + 1}
+
+    def _take_of(self, ranges: Sequence[_Range], negated: bool = False) -> _Take:
+        merged = _merged(_in_every_case(ranges) if "i" in self._flags else ranges)
+        self._add_edges(merged)
+        return _Take(tuple(low for low, _ in merged), tuple(high for _, high in merged), negated)
 
     def _next(self) -> Optional[str]:
         return self._characters[self._at] if self._at < len(self._characters) else None
@@ -218,14 +262,14 @@ class _Compiler:
         if c == "$":
             return _Assert("line end" if lines else "end")
         if c == ".":
-            return _Take((), (), True) if "s" in self._flags else _one("\n")._replace(negated=True)
+            return self._take_of(() if "s" in self._flags else _LINE_FEED, True)
         if c == "[":
             return self._read_class()
         if c == "\\":
             return self._read_escape()
         if c == "]" and self._class_held_bracket:
             self._refuse("']' after a character class that holds '[' (write \\[ and \\])")
-        return _one(c)
+        return self._take_of([(c, c)])
 
     def _read_escape(self) -> _Step:
         c = self._next()
@@ -237,7 +281,8 @@ class _Compiler:
         if c is not None and c in "dwsDWS":
             self._at += 1
             return self._class(_members(_SHORTHANDS[c.lower()]), c.isupper())
-        return _one(self._read_escaped())
+        escaped = self._read_escaped()
+        return self._take_of([(escaped, escaped)])
 
     def _read_escaped(self) -> str:
         """The character an escape stands for, after its backslash: a control, ``\\xHH``, or punctuation."""
@@ -292,7 +337,7 @@ class _Compiler:
         return [_Member(self._read_escaped(), "plain")]
 
     def _class(self, written: Sequence[_Member], negated: bool) -> _Take:
-        ranges: List[Tuple[str, str]] = []
+        ranges: List[_Range] = []
         i = 0
         while i < len(written):
             low, role = written[i]
@@ -305,18 +350,22 @@ class _Compiler:
                 self._refuse("a character range out of order")
             ranges.append((low, high))
             i += 1
-        merged: List[Tuple[str, str]] = []
-        for low, high in sorted(ranges):
-            if merged and low <= merged[-1][1]:
-                merged[-1] = (merged[-1][0], max(merged[-1][1], high))
-            else:
-                merged.append((low, high))
-        return _Take(tuple(low for low, _ in merged), tuple(high for _, high in merged), negated)
+        return self._take_of(ranges, negated)
+
+
+def _merged(ranges: Sequence[_Range]) -> List[_Range]:
+    merged: List[_Range] = []
+    for low, high in sorted(ranges):
+        if merged and low <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], high))
+        else:
+            merged.append((low, high))
+    return merged
 
 
 @lru_cache(maxsize=None)
 def _cases() -> Dict[str, List[str]]:
-    """Every character's letters of the other cases, itself among them, by Unicode's simple case folding."""
+    """Every character that has other cases, with all of them, by Unicode's simple case folding."""
     cases: Dict[str, List[str]] = {}
     for first, count, step, distance in FOLDING:
         for letter in range(first, first + count * step, step):
@@ -327,62 +376,140 @@ def _cases() -> Dict[str, List[str]]:
     return cases
 
 
-def _is_true(assertion: str, text: str, at: int) -> bool:
+def _in_every_case(ranges: Sequence[_Range]) -> List[_Range]:
+    cases = _cases()
+    result = list(ranges)
+    for low, high in ranges:
+        if ord(high) - ord(low) < len(cases):
+            letters = [letter for c in range(ord(low), ord(high) + 1) for letter in cases.get(chr(c), ())]
+        else:
+            letters = [letter for c, same in cases.items() if low <= c <= high for letter in same]
+        result += [(letter, letter) for letter in letters]
+    return result
+
+
+_EDGE, _LINE_FEED_THERE, _WORD_THERE, _OTHER = range(4)
+"""What an assertion asks of the character beside it, or the edge where there is none."""
+
+
+def _neighbour(c: Optional[str]) -> int:
+    if c is None:
+        return _EDGE
+    return _LINE_FEED_THERE if c == "\n" else _WORD_THERE if c in _WORD_CHARACTERS else _OTHER
+
+
+def _is_true(assertion: str, before: int, after: int) -> bool:
     if assertion == "start":
-        return at == 0
+        return before == _EDGE
     if assertion == "end":
-        return at == len(text)
+        return after == _EDGE
     if assertion == "line start":
-        return at == 0 or text[at - 1] == "\n"
+        return before in (_EDGE, _LINE_FEED_THERE)
     if assertion == "line end":
-        return at == len(text) or text[at] == "\n"
-    before = at > 0 and text[at - 1] in _WORD_CHARACTERS
-    after = at < len(text) and text[at] in _WORD_CHARACTERS
-    return (before != after) == (assertion == "boundary")
+        return after in (_EDGE, _LINE_FEED_THERE)
+    return ((before == _WORD_THERE) != (after == _WORD_THERE)) == (assertion == "boundary")
+
+
+class _State:
+    """Every step a test could be at between two characters, and where each kind of character leads from there."""
+
+    __slots__ = ("steps", "before", "next")
+
+    def __init__(self, steps: Tuple[int, ...], before: int, kinds: int) -> None:
+        self.steps = steps
+        self.before = before
+        self.next: List[Optional[_State]] = [None] * kinds
+
+
+_MATCHED = _State((), _EDGE, 0)
+
+
+class _Kinds(Dict[str, int]):
+    """Each character's kind: the pattern tells no two characters of one kind apart."""
+
+    def __init__(self, lowest: Sequence[int]) -> None:
+        self._lowest = lowest
+
+    def __missing__(self, c: str) -> int:
+        kind = bisect_right(self._lowest, ord(c)) - 1
+        if len(self) < _MAX_KEPT:
+            self[c] = kind
+        return kind
+
+
+class _Matcher:
+    """Threads may share one: what it keeps is only ever added to or started afresh, and each entry holds by itself."""
+
+    def __init__(self, steps: Sequence[_Step], edges: Set[int]) -> None:
+        self._steps = steps
+        self._lowest = sorted(edges)
+        self._kinds = _Kinds(self._lowest)
+        self._states: Dict[Tuple[Tuple[int, ...], int], _State] = {}
+        self._kept = 0
+
+    def matches(self, text: str) -> bool:
+        kinds = self._kinds
+        state = self._state((0,), _EDGE)
+        for c in text:
+            kind = kinds[c]
+            state = state.next[kind] or self._advance(state, kind)
+            if state is _MATCHED:
+                return True
+        end = len(self._lowest)
+        return (state.next[end] or self._advance(state, end)) is _MATCHED
+
+    def _state(self, steps: Tuple[int, ...], before: int) -> _State:
+        state = self._states.get((steps, before))
+        if state is None:
+            state = _State(steps, before, len(self._lowest) + 1)
+            self._states[steps, before] = state
+            self._kept += len(steps) + len(state.next)
+        return state
+
+    def _advance(self, state: _State, kind: int) -> _State:
+        c = chr(self._lowest[kind]) if kind < len(self._lowest) else None
+        after = _neighbour(c)
+        reached = self._reach(state, after)
+        if reached is None:
+            state.next[kind] = _MATCHED
+            return _MATCHED
+        following = [] if c is None else sorted(i + 1 for i in reached if self._steps[i].takes(c))
+        if self._kept > _MAX_KEPT:
+            self._states = {}
+            self._kept = 0
+            return self._state((0, *following), after)
+        following_state = self._state((0, *following), after)
+        state.next[kind] = following_state
+        return following_state
+
+    def _reach(self, state: _State, after: int) -> Optional[List[int]]:
+        """Each step that takes a character and is reached from a state, or None where the pattern's end is."""
+        reached: List[int] = []
+        seen: Set[int] = set()
+        pending = list(state.steps)
+        while pending:
+            i = pending.pop()
+            if i in seen:
+                continue
+            seen.add(i)
+            if i == len(self._steps):
+                return None
+            step = self._steps[i]
+            if isinstance(step, _Take):
+                reached.append(i)
+            elif isinstance(step, _Skip):
+                pending.append(i + step.distance)
+            elif isinstance(step, _OrSkip):
+                pending += (i + step.distance, i + 1)
+            elif _is_true(step.assertion, state.before, after):
+                pending.append(i + 1)
+        return reached
 
 
 def compile_pattern(pattern: str, refuse: Callable[[str], NoReturn]) -> Callable[[str], bool]:
     """Compiles a pattern to its test, or calls ``refuse`` with what puts it outside the subset."""
-    steps, ignores_case = _Compiler(pattern, refuse).compile()
-    end = len(steps)
-
-    def takes(step: _Take, c: str) -> bool:
-        letters = _cases().get(c, (c,)) if ignores_case else (c,)
-        return any(step.holds(letter) for letter in letters) != step.negated
-
-    def test(text: str) -> bool:
-        reached_at = [-1] * (end + 1)
-
-        def reach(start: int, at: int, into: List[int]) -> bool:
-            """Adds each step that takes a character and is reached from ``start``; true where the pattern's end is."""
-            pending = [start]
-            while pending:
-                i = pending.pop()
-                if reached_at[i] == at:
-                    continue
-                reached_at[i] = at
-                if i == end:
-                    return True
-                step = steps[i]
-                if isinstance(step, _Take):
-                    into.append(i)
-                elif isinstance(step, _Skip):
-                    pending.append(i + step.distance)
-                elif isinstance(step, _OrSkip):
-                    pending += (i + step.distance, i + 1)
-                elif _is_true(step.assertion, text, at):
-                    pending.append(i + 1)
-            return False
-
-        current: List[int] = []
-        for at, c in enumerate(text):
-            if reach(0, at, current):
-                return True
-            following: List[int] = []
-            for i in current:
-                if takes(steps[i], c) and reach(i + 1, at + 1, following):
-                    return True
-            current = following
-        return reach(0, len(text), current)
-
-    return test
+    compiler = _Compiler(pattern, refuse)
+    compiled = compiler.compile()
+    if isinstance(compiled, _Whole):
+        return compiled.matches
+    return _Matcher(compiled, compiler.edges).matches

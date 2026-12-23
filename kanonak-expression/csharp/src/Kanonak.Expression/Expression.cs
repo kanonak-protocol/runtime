@@ -631,12 +631,12 @@ namespace Kanonak.Expression
         public static Func<string, bool> CompileMatches(string pattern)
         {
             if (pattern == null) throw new ArgumentNullException(nameof(pattern));
-            Matcher matcher = Matcher.Compile(pattern, what =>
+            Func<string, bool> test = Matcher.Compile(pattern, what =>
                 Err("Matches pattern is outside the pinned regex subset (" + what + "): " + pattern));
             return input =>
             {
                 if (input == null) throw new ArgumentNullException(nameof(input));
-                return matcher.IsMatch(input);
+                return test(input);
             };
         }
 

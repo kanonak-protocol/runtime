@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 
 namespace Kanonak.Expression
 {
@@ -10,11 +11,14 @@ namespace Kanonak.Expression
     /// </summary>
     /// <remarks>A compiled pattern is a list of steps, each naming the steps that may follow it by their distance. A
     /// test keeps every step it could be at, and moves them all on by one character at a time, so it never goes back
-    /// over the text.</remarks>
+    /// over the text. Where a set of steps leads is kept, so that the same characters again cost one look-up each.</remarks>
     internal sealed class Matcher
     {
         /// <summary>A pattern's steps once its counts are written out: <c>a{3}</c> is three. A larger one is refused.</summary>
         const int MaxSteps = 10_000;
+
+        /// <summary>How much a pattern keeps of where its steps lead, counted in steps and characters. Past it, it starts afresh.</summary>
+        const int MaxKept = 100_000;
 
         const string Punctuation = @".*+?()[]{}|^$\/";
         const int None = -1;
@@ -54,8 +58,6 @@ namespace Kanonak.Expression
                 Negated = negated;
             }
 
-            internal static Step One(int c) => new Step(new[] { c }, new[] { c }, false);
-
             internal static Step OrSkip(int distance) => new Step(Kind.OrSkip, distance);
 
             internal static Step Skip(int distance) => new Step(Kind.Skip, distance);
@@ -65,6 +67,35 @@ namespace Kanonak.Expression
                 int found = Array.BinarySearch(Highs, c);
                 int at = found >= 0 ? found : ~found;
                 return at < Highs.Length && Lows[at] <= c;
+            }
+
+            internal bool Takes(int c) => Holds(c) != Negated;
+        }
+
+        /// <summary>A whole text of one repeated character, such as a length limit, <c>^.{0,4000}$</c>: its count has no limit.</summary>
+        sealed class Whole
+        {
+            readonly Step step;
+            readonly long least;
+            readonly long? most;
+
+            internal Whole(Step step, long least, long? most)
+            {
+                this.step = step;
+                this.least = least;
+                this.most = most;
+            }
+
+            internal bool Matches(string input)
+            {
+                long count = 0;
+                for (int i = 0; i < input.Length; i++, count++)
+                {
+                    int c = PointAt(input, i);
+                    if (c > 0xffff) i++;
+                    if (count == most || !step.Takes(c)) return false;
+                }
+                return count >= least;
             }
         }
 
@@ -77,32 +108,27 @@ namespace Kanonak.Expression
             internal List<Step> Sequence = new List<Step>();
         }
 
-        readonly Step[] steps;
-        readonly bool ignoresCase;
-
-        Matcher(Step[] steps, bool ignoresCase)
-        {
-            this.steps = steps;
-            this.ignoresCase = ignoresCase;
-        }
-
-        /// <summary>Compiles a pattern, or throws what <paramref name="refusal"/> makes of what puts it outside the subset.</summary>
-        internal static Matcher Compile(string pattern, Func<string, Exception> refusal)
+        /// <summary>Compiles a pattern to its test, or throws what <paramref name="refusal"/> makes of what puts it outside the subset.</summary>
+        internal static Func<string, bool> Compile(string pattern, Func<string, Exception> refusal)
         {
             var compiler = new Compiler(pattern, refusal);
             compiler.ReadFlags();
-            Step[] steps = compiler.ReadAlternatives().ToArray();
-            return new Matcher(steps, compiler.Has('i'));
+            Whole whole = compiler.ReadWhole();
+            if (whole != null) return whole.Matches;
+            return new Matcher(compiler.ReadAlternatives().ToArray(), compiler.Edges).IsMatch;
         }
 
-        /// <summary>A text's code points. A lone surrogate is one of its own.</summary>
+        /// <summary>The code point that starts at a place in a text. A lone surrogate is one of its own.</summary>
+        static int PointAt(string text, int i) =>
+            i + 1 < text.Length && char.IsSurrogatePair(text[i], text[i + 1]) ? char.ConvertToUtf32(text[i], text[i + 1]) : text[i];
+
         static int[] Points(string text)
         {
             var points = new List<int>(text.Length);
             for (int i = 0; i < text.Length; i++)
             {
-                bool pair = i + 1 < text.Length && char.IsSurrogatePair(text[i], text[i + 1]);
-                points.Add(pair ? char.ConvertToUtf32(text[i], text[++i]) : text[i]);
+                points.Add(PointAt(text, i));
+                if (points[points.Count - 1] > 0xffff) i++;
             }
             return points.ToArray();
         }
@@ -118,10 +144,48 @@ namespace Kanonak.Expression
             string flags = "";
             bool classHeldBracket;
 
+            /// <summary>Where one of the pattern's ranges starts, or the character after one ends.</summary>
+            internal readonly SortedSet<int> Edges = new SortedSet<int> { 0 };
+
             internal Compiler(string pattern, Func<string, Exception> refusal)
             {
                 characters = Points(pattern);
                 this.refusal = refusal;
+                AddEdges(LineFeed);
+                AddEdges(Word);
+            }
+
+            void AddEdges(Step take)
+            {
+                Edges.UnionWith(take.Lows);
+                Edges.UnionWith(take.Highs.Select(high => high + 1));
+            }
+
+            Step TakeOf(IEnumerable<(int Low, int High)> ranges, bool negated)
+            {
+                Step take = Merged(Has('i') ? InEveryCase(ranges) : ranges, negated);
+                AddEdges(take);
+                return take;
+            }
+
+            Step One(int c) => TakeOf(new[] { (c, c) }, false);
+
+            /// <summary>Reads the pattern as a whole, or gives null and reads nothing.</summary>
+            internal Whole ReadWhole()
+            {
+                int start = at;
+                if (!Has('m') && Take('^') && Next != None && "*+?{(|)".IndexOf((char)Next) < 0)
+                {
+                    Step step = ReadOne();
+                    if (step.Kind == Kind.Take && (Next == '*' || Next == '+' || Next == '?' || Next == '{'))
+                    {
+                        var (least, most) = ReadCount();
+                        if (Take('$') && Next == None) return new Whole(step, least, most);
+                    }
+                }
+                at = start;
+                classHeldBracket = false;
+                return null;
             }
 
             internal bool Has(char flag) => flags.IndexOf(flag) >= 0;
@@ -286,13 +350,12 @@ namespace Kanonak.Expression
                     case '^': return new Step(Has('m') ? Assertion.LineStart : Assertion.Start);
                     case '$': return new Step(Has('m') ? Assertion.LineEnd : Assertion.End);
                     case '.':
-                        int[] excluded = Has('s') ? new int[0] : new int[] { '\n' };
-                        return new Step(excluded, excluded, true);
+                        return TakeOf(Has('s') ? new (int, int)[0] : new[] { ((int)'\n', (int)'\n') }, true);
                     case '[': return ReadClass();
                     case '\\': return ReadEscape();
                     case ']' when classHeldBracket:
                         throw refusal(@"']' after a character class that holds '[' (write \[ and \])");
-                    default: return Step.One(c);
+                    default: return One(c);
                 }
             }
 
@@ -306,7 +369,7 @@ namespace Kanonak.Expression
                 }
                 if (c == '-') throw refusal(@"\- outside a character class");
                 bool negated = c >= 'A' && c <= 'Z';
-                if (!Shorthands.TryGetValue(negated ? c + 'a' - 'A' : c, out string shorthand)) return Step.One(ReadEscaped());
+                if (!Shorthands.TryGetValue(negated ? c + 'a' - 'A' : c, out string shorthand)) return One(ReadEscaped());
                 at++;
                 return Ranges(Members(shorthand), negated);
             }
@@ -388,25 +451,29 @@ namespace Kanonak.Expression
                     if (high < low) throw refusal("a character range out of order");
                     all.Add((low, high));
                 }
-                all.Sort();
-                var lows = new List<int>();
-                var highs = new List<int>();
-                foreach (var (low, high) in all)
-                {
-                    int last = highs.Count - 1;
-                    if (last >= 0 && low <= highs[last] + 1)
-                    {
-                        highs[last] = Math.Max(highs[last], high);
-                        continue;
-                    }
-                    lows.Add(low);
-                    highs.Add(high);
-                }
-                return new Step(lows.ToArray(), highs.ToArray(), negated);
+                return TakeOf(all, negated);
             }
         }
 
-        /// <summary>Every character's letters of the other cases, itself among them, by Unicode's simple case folding.</summary>
+        static Step Merged(IEnumerable<(int Low, int High)> ranges, bool negated)
+        {
+            var lows = new List<int>();
+            var highs = new List<int>();
+            foreach (var (low, high) in ranges.OrderBy(range => range.Low))
+            {
+                int last = highs.Count - 1;
+                if (last >= 0 && low <= highs[last] + 1)
+                {
+                    highs[last] = Math.Max(highs[last], high);
+                    continue;
+                }
+                lows.Add(low);
+                highs.Add(high);
+            }
+            return new Step(lows.ToArray(), highs.ToArray(), negated);
+        }
+
+        /// <summary>Every character that has other cases, with all of them, by Unicode's simple case folding.</summary>
         static class Cases
         {
             internal static readonly Dictionary<int, List<int>> Of = Read();
@@ -429,97 +496,173 @@ namespace Kanonak.Expression
             }
         }
 
-        internal bool IsMatch(string input) => new Test(this, Points(input)).Run();
-
-        bool Takes(int step, int c)
+        static List<(int Low, int High)> InEveryCase(IEnumerable<(int Low, int High)> ranges)
         {
-            Step take = steps[step];
-            bool holds = ignoresCase && Cases.Of.TryGetValue(c, out List<int> letters) ? letters.Exists(take.Holds) : take.Holds(c);
-            return holds != take.Negated;
+            var result = new List<(int Low, int High)>();
+            foreach (var (low, high) in ranges)
+            {
+                result.Add((low, high));
+                if (high - low < Cases.Of.Count)
+                {
+                    for (int c = low; c <= high; c++)
+                    {
+                        if (Cases.Of.TryGetValue(c, out List<int> letters)) result.AddRange(letters.Select(letter => (letter, letter)));
+                    }
+                    continue;
+                }
+                foreach (var letters in Cases.Of)
+                {
+                    if (low <= letters.Key && letters.Key <= high) result.AddRange(letters.Value.Select(letter => (letter, letter)));
+                }
+            }
+            return result;
         }
 
-        sealed class Test
+        static readonly Step LineFeed = Merged(new[] { ((int)'\n', (int)'\n') }, false);
+        static readonly Step Word = Merged(new[] { ((int)'0', (int)'9'), ('A', 'Z'), ('_', '_'), ('a', 'z') }, false);
+
+        /// <summary>What an assertion asks of the character beside it, or the edge where there is none.</summary>
+        enum Neighbour { Edge, LineFeed, Word, Other }
+
+        static Neighbour NeighbourOf(int c) =>
+            c == None ? Neighbour.Edge : c == '\n' ? Neighbour.LineFeed : Word.Holds(c) ? Neighbour.Word : Neighbour.Other;
+
+        static bool IsTrue(Assertion assertion, Neighbour before, Neighbour after)
         {
-            readonly Matcher matcher;
-            readonly int[] text;
-            readonly int[] reachedAt;
-            readonly Stack<int> pending = new Stack<int>();
-
-            internal Test(Matcher matcher, int[] text)
+            switch (assertion)
             {
-                this.matcher = matcher;
-                this.text = text;
-                reachedAt = Enumerable.Repeat(-1, matcher.steps.Length + 1).ToArray();
+                case Assertion.Start: return before == Neighbour.Edge;
+                case Assertion.End: return after == Neighbour.Edge;
+                case Assertion.LineStart: return before == Neighbour.Edge || before == Neighbour.LineFeed;
+                case Assertion.LineEnd: return after == Neighbour.Edge || after == Neighbour.LineFeed;
+                default: return ((before == Neighbour.Word) != (after == Neighbour.Word)) == (assertion == Assertion.Boundary);
             }
+        }
 
-            internal bool Run()
+        /// <summary>Every step a test could be at between two characters, and where each kind of character leads from there.</summary>
+        sealed class State
+        {
+            internal readonly List<int> Steps;
+            internal readonly Neighbour Before;
+            internal readonly State[] Next;
+
+            internal State(List<int> steps, Neighbour before, int kinds)
             {
-                var current = new List<int>();
-                var following = new List<int>();
-                for (int at = 0; ; at++)
+                Steps = steps;
+                Before = before;
+                Next = new State[kinds];
+            }
+        }
+
+        static readonly State Matched = new State(null, Neighbour.Edge, 0);
+
+        /// <summary>What a pattern keeps between tests. One test at a time uses it.</summary>
+        sealed class States
+        {
+            internal readonly Dictionary<string, State> ByKey = new Dictionary<string, State>();
+            internal int Size;
+        }
+
+        readonly Step[] steps;
+
+        /// <summary>The lowest character of each kind: the pattern tells no two characters of one kind apart.</summary>
+        readonly int[] lowest;
+        readonly int[] ascii;
+
+        /// <summary>Null while a test uses it, so another at the same time starts its own.</summary>
+        States kept;
+
+        Matcher(Step[] steps, SortedSet<int> edges)
+        {
+            this.steps = steps;
+            lowest = edges.ToArray();
+            ascii = Enumerable.Range(0, 128).Select(KindOf).ToArray();
+        }
+
+        int KindOf(int c)
+        {
+            int found = Array.BinarySearch(lowest, c);
+            return found >= 0 ? found : ~found - 1;
+        }
+
+        bool IsMatch(string input)
+        {
+            States states = Interlocked.Exchange(ref kept, null) ?? new States();
+            try
+            {
+                State state = StateOf(states, new List<int> { 0 }, Neighbour.Edge);
+                for (int i = 0; i < input.Length; i++)
                 {
-                    if (Reach(0, at, current)) return true;
-                    if (at == text.Length) return false;
-                    foreach (int step in current)
-                    {
-                        if (matcher.Takes(step, text[at]) && Reach(step + 1, at + 1, following)) return true;
-                    }
-                    (current, following) = (following, current);
-                    following.Clear();
+                    int c = input[i];
+                    if (c >= 0x80 && (c = PointAt(input, i)) > 0xffff) i++;
+                    int kind = c < 0x80 ? ascii[c] : KindOf(c);
+                    state = state.Next[kind] ?? Advance(states, state, kind);
+                    if (state == Matched) return true;
+                }
+                return (state.Next[lowest.Length] ?? Advance(states, state, lowest.Length)) == Matched;
+            }
+            finally
+            {
+                Volatile.Write(ref kept, states);
+            }
+        }
+
+        State StateOf(States states, List<int> at, Neighbour before)
+        {
+            string key = new string(at.Select(i => (char)i).Append((char)before).ToArray());
+            if (states.ByKey.TryGetValue(key, out State state)) return state;
+            state = new State(at, before, lowest.Length + 1);
+            states.ByKey.Add(key, state);
+            states.Size += at.Count + state.Next.Length;
+            return state;
+        }
+
+        State Advance(States states, State state, int kind)
+        {
+            int c = kind < lowest.Length ? lowest[kind] : None;
+            Neighbour after = NeighbourOf(c);
+            List<int> reached = Reach(state, after);
+            if (reached == null) return state.Next[kind] = Matched;
+            var following = new List<int> { 0 };
+            foreach (int i in reached) if (c != None && steps[i].Takes(c)) following.Add(i + 1);
+            following.Sort();
+            if (states.Size <= MaxKept) return state.Next[kind] = StateOf(states, following, after);
+            states.ByKey.Clear();
+            states.Size = 0;
+            return StateOf(states, following, after);
+        }
+
+        /// <summary>Each step that takes a character and is reached from a state, or null where the pattern's end is.</summary>
+        List<int> Reach(State state, Neighbour after)
+        {
+            var reached = new List<int>();
+            var seen = new bool[steps.Length + 1];
+            var pending = new Stack<int>(state.Steps);
+            while (pending.Count > 0)
+            {
+                int i = pending.Pop();
+                if (seen[i]) continue;
+                seen[i] = true;
+                if (i == steps.Length) return null;
+                Step step = steps[i];
+                switch (step.Kind)
+                {
+                    case Kind.Take:
+                        reached.Add(i);
+                        break;
+                    case Kind.Skip:
+                        pending.Push(i + step.Distance);
+                        break;
+                    case Kind.OrSkip:
+                        pending.Push(i + step.Distance);
+                        pending.Push(i + 1);
+                        break;
+                    case Kind.Assert:
+                        if (IsTrue(step.Assertion, state.Before, after)) pending.Push(i + 1);
+                        break;
                 }
             }
-
-            /// <summary>Adds each step that takes a character and is reached from <paramref name="from"/>; true where the
-            /// pattern's end is.</summary>
-            bool Reach(int from, int at, List<int> into)
-            {
-                pending.Clear();
-                pending.Push(from);
-                while (pending.Count > 0)
-                {
-                    int i = pending.Pop();
-                    if (reachedAt[i] == at) continue;
-                    reachedAt[i] = at;
-                    if (i == matcher.steps.Length) return true;
-                    Step step = matcher.steps[i];
-                    switch (step.Kind)
-                    {
-                        case Kind.Take:
-                            into.Add(i);
-                            break;
-                        case Kind.Skip:
-                            pending.Push(i + step.Distance);
-                            break;
-                        case Kind.OrSkip:
-                            pending.Push(i + step.Distance);
-                            pending.Push(i + 1);
-                            break;
-                        case Kind.Assert:
-                            if (IsTrue(step.Assertion, at)) pending.Push(i + 1);
-                            break;
-                    }
-                }
-                return false;
-            }
-
-            bool IsTrue(Assertion assertion, int at)
-            {
-                switch (assertion)
-                {
-                    case Assertion.Start: return at == 0;
-                    case Assertion.End: return at == text.Length;
-                    case Assertion.LineStart: return at == 0 || text[at - 1] == '\n';
-                    case Assertion.LineEnd: return at == text.Length || text[at] == '\n';
-                    default: return (IsWord(at - 1) != IsWord(at)) == (assertion == Assertion.Boundary);
-                }
-            }
-
-            bool IsWord(int at)
-            {
-                if (at < 0 || at >= text.Length) return false;
-                int c = text[at];
-                return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c == '_' || c >= 'a' && c <= 'z';
-            }
+            return reached;
         }
     }
 }
