@@ -209,6 +209,7 @@ internal sealed class Driver
     private string Result()
     {
         string what = Token();
+        if (what.StartsWith("wire-", StringComparison.Ordinal)) return Encode(Wired.Of(what, tokens.Skip(1).ToArray()));
         if (what == "matches")
         {
             Func<string, bool> test = Expr.CompileMatches(Text());

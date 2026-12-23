@@ -3,13 +3,14 @@ import struct
 import sys
 from pathlib import Path
 
-for library in ("kanonak-canonical", "kanonak-codec", "kanonak-expression"):
+for library in ("kanonak-canonical", "kanonak-codec", "kanonak-expression", "kanonak-wire"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / library / "python"))
 
 import kanonak_canonical as canonical
 import kanonak_codec as codec
 import kanonak_expression as expression
 from bindings import bound
+from wire import wired
 
 
 def text(token):
@@ -216,6 +217,8 @@ CODEC = {
 def result(line):
     reader = Reader(line.split(" "))
     what = reader.token()
+    if what.startswith("wire-"):
+        return encode(wired(what, line.split(" ")[1:]))
     if what == "matches":
         test = expression.compile_matches(text(reader.token()))
         return encode("".join(reader.many(lambda: "1" if test(text(reader.token())) else "0")))

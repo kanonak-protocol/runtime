@@ -351,6 +351,9 @@ func result(line string) (outcome string) {
 	}()
 	r := &reader{strings.Split(line, " ")}
 	what := r.token()
+	if strings.HasPrefix(what, "wire-") {
+		return encode(wired(what, r.tokens))
+	}
 	if what == "matches" {
 		test, err := expression.CompileMatches(text(r.token()))
 		if err != nil {
