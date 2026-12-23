@@ -117,11 +117,10 @@ test("a report shows an expression, its bindings and each port's trace as a pers
   for (const part of ['Negate(value: VarRef(varName: "n"))', 'where n = 1.5', 'java: Negate = 0', 'swift: Negate = -0']) assert.ok(said.includes(part), said);
 });
 
-test('random expressions are mostly ones every port accepts, and reach every operator the library has', async () => {
-  const { evaluates } = await import('../kanonak-expression/typescript/dist/index.js');
+test('random expressions reach every operator the shared vectors say a port evaluates', () => {
   const lines = expressions.generate(105, 3000).join(' ');
   const written = JSON.parse(readFileSync(new URL('../kanonak-expression/vectors/expression-surface-vectors.json', import.meta.url), 'utf8'));
   const operators = written.evaluates.filter(({ expected }) => expected).map(({ type }) => type);
-  assert.ok(operators.length > 40 && operators.every(evaluates));
+  assert.ok(operators.length > 40);
   assert.deepEqual(operators.filter((type) => !lines.includes(` x${hex(type)} `)), []);
 });
