@@ -244,6 +244,11 @@
       "id": "mark-after-fragment-sign",
       "input": "example.org/pkg/Name#\u0301part",
       "expectError": true
+    },
+    {
+      "id": "mark-after-version-digit",
+      "input": "example.org/pkg@1\u0301.0.0/Name",
+      "expectError": true
     }
   ],
   "packageParseVectors": [
@@ -443,6 +448,11 @@
     {
       "id": "mark-after-at",
       "input": "example.org/pkg@\u03011.0.0",
+      "expectError": true
+    },
+    {
+      "id": "mark-after-version-digit",
+      "input": "example.org/pkg@1.0.0\u0301",
       "expectError": true
     }
   ],

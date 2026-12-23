@@ -166,6 +166,15 @@ final class CoordinateVectorTests: XCTestCase {
             XCTAssertEqual(isReadableBy(ver(v["written"]), ver(v["reader"])), expected, "[\(id)]")
         }
     }
+
+    // No shared case: how large a number may be differs between the languages.
+    func testAVersionNumberBeyond64BitsIsRefused() throws {
+        for version in ["9223372036854775808.0.0", "1.99999999999999999999.0"] {
+            XCTAssertThrowsError(try parseCoordinate("example.org/pkg@\(version)/Name"), version)
+            XCTAssertThrowsError(try parsePackageCoordinate("example.org/pkg@\(version)"), version)
+        }
+        XCTAssertEqual(try parseCoordinate("example.org/pkg@1.0.9223372036854775807/Name").version?.patch, Int.max)
+    }
 }
 
 private func decodeSubjects(_ input: [String: Any]) -> Package {

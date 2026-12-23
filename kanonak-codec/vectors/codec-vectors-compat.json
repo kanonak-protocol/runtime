@@ -506,6 +506,16 @@
       "classUri": "example.com/cafes@1.0.0/Th\u00e9",
       "why": "and one spelled as the class is still matches",
       "expected": true
+    },
+    {
+      "id": "mark-after-version-digit",
+      "schema": "five-one",
+      "node": {
+        "$type": "example.com/vocab@5\u0301.1.0/Application"
+      },
+      "classUri": "example.com/vocab@5.1.0/Application",
+      "why": "5 with a mark after it is no number, so the type names no version",
+      "expected": false
     }
   ],
   "enumMemberCases": [
