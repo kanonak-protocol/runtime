@@ -109,11 +109,12 @@ meta:
   # even digit of two equally near shortest decimals, as RFC 8785 requires
   # (kanonak-protocol/runtime#106). KanonakCanonical and KanonakCodec did already.
   # KanonakCanonical composes text as Unicode's NFC does on Linux too
-  # (kanonak-protocol/runtime#109). And expression 1.9.2, whose
-  # KanonakExpression ends a pattern's $ at the end of the text alone, writes
-  # Join's numbers as ECMAScript does, and takes any index and any whole number
+  # (kanonak-protocol/runtime#109).
+  # 3.12.3: expression 1.9.2, whose KanonakExpression ends a pattern's $ at the
+  # end of the text alone, writes Join's numbers as ECMAScript does, and takes
+  # any index and any whole number
   # (kanonak-protocol/runtime#118, #119, #120 and #121).
-  swift_package_version: "3.12.2"
+  swift_package_version: "3.12.3"
   # GitHub Actions OIDC (no stored token) is preferred where supported. A workflow
   # using OIDC needs:  permissions: { id-token: write, contents: read, attestations: write }
   # All PUBLISH jobs run in the `production` GitHub environment (required by NuGet trusted
