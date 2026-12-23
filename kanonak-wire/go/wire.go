@@ -304,25 +304,21 @@ func (w *WireWriter) Bytes(b []byte) *WireWriter {
 // 16 bytes. Anything else (un-hyphenated, wrong length, non-hex) is
 // InvalidUuid.
 func (w *WireWriter) UUID(s string) error {
-	b := []byte(s)
-	if len(b) != 36 || b[8] != '-' || b[13] != '-' || b[18] != '-' || b[23] != '-' {
-		return invalidUuidError(fmt.Sprintf("%q is not a hyphenated 8-4-4-4-12 UUID", s))
-	}
 	var out [16]byte
-	oi := 0
-	for i := 0; i < 36; {
-		if b[i] == '-' {
-			i++
+	digits := 0
+	valid := len(s) == 36
+	for i := 0; valid && i < len(s); i++ {
+		if i == 8 || i == 13 || i == 18 || i == 23 {
+			valid = s[i] == '-'
 			continue
 		}
-		hi, hiOK := hexVal(b[i])
-		lo, loOK := hexVal(b[i+1])
-		if !hiOK || !loOK {
-			return invalidUuidError(fmt.Sprintf("%q is not a hyphenated 8-4-4-4-12 UUID", s))
-		}
-		out[oi] = hi<<4 | lo
-		oi++
-		i += 2
+		var digit byte
+		digit, valid = hexVal(s[i])
+		out[digits/2] = out[digits/2]<<4 | digit
+		digits++
+	}
+	if !valid {
+		return invalidUuidError(fmt.Sprintf("%q is not a hyphenated 8-4-4-4-12 UUID", s))
 	}
 	w.buf = append(w.buf, out[:]...)
 	return nil

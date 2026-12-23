@@ -99,26 +99,21 @@ public final class WireWriter {
 
     /** Hyphenated 8-4-4-4-12 hex, case-insensitive input; emits the 16 bytes. */
     public WireWriter uuid(String s) {
-        if (s.length() != 36
-            || s.charAt(8) != '-' || s.charAt(13) != '-'
-            || s.charAt(18) != '-' || s.charAt(23) != '-') {
-            throw WireError.invalidUuid("\"" + s + "\" is not a hyphenated 8-4-4-4-12 UUID");
-        }
         byte[] out = new byte[16];
-        int oi = 0;
-        int i = 0;
-        while (i < 36) {
-            if (s.charAt(i) == '-') {
-                i++;
+        int digits = 0;
+        boolean valid = s.length() == 36;
+        for (int i = 0; valid && i < 36; i++) {
+            if (i == 8 || i == 13 || i == 18 || i == 23) {
+                valid = s.charAt(i) == '-';
                 continue;
             }
-            int hi = hexVal(s.charAt(i));
-            int lo = i + 1 < 36 ? hexVal(s.charAt(i + 1)) : -1;
-            if (hi < 0 || lo < 0) {
-                throw WireError.invalidUuid("\"" + s + "\" is not a hyphenated 8-4-4-4-12 UUID");
-            }
-            out[oi++] = (byte) ((hi << 4) | lo);
-            i += 2;
+            int digit = hexVal(s.charAt(i));
+            valid = digit >= 0;
+            out[digits / 2] = (byte) (out[digits / 2] << 4 | digit);
+            digits++;
+        }
+        if (!valid) {
+            throw WireError.invalidUuid("\"" + s + "\" is not a hyphenated 8-4-4-4-12 UUID");
         }
         return bytes(out);
     }
