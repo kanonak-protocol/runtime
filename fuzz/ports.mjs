@@ -1,0 +1,25 @@
+/** How each port's driver is built and run, from the repository's root. `{out}` is a folder of the port's own. */
+export const PORTS = {
+  typescript: {
+    build: [['npm', 'run', '--silent', 'build', '-w', '@kanonak-protocol/canonical']],
+    run: ['node', 'fuzz/drivers/typescript/driver.mjs'],
+  },
+  python: { build: [], run: ['python3', 'fuzz/drivers/python/driver.py'] },
+  rust: {
+    build: [['cargo', 'build', '--quiet', '--release', '--manifest-path', 'fuzz/drivers/rust/Cargo.toml', '--target-dir', '{out}']],
+    run: ['{out}/release/kanonak-fuzz-driver'],
+  },
+  go: { build: [['go', 'build', '-C', 'fuzz/drivers/go', '-o', '{out}/driver', '.']], run: ['{out}/driver'] },
+  java: {
+    build: [['sh', '-c', 'javac -d {out} kanonak-canonical/java/src/main/java/org/kanonak/canonical/*.java fuzz/drivers/java/Driver.java']],
+    run: ['java', '-cp', '{out}', 'Driver'],
+  },
+  csharp: {
+    build: [['dotnet', 'build', 'fuzz/drivers/csharp/Driver.csproj', '-c', 'Release', '-o', '{out}', '-v', 'quiet', '--nologo']],
+    run: ['dotnet', '{out}/Driver.dll'],
+  },
+  swift: {
+    build: [['swift', 'build', '-c', 'release', '--package-path', 'fuzz/drivers/swift', '--scratch-path', '{out}']],
+    run: ['{out}/release/Driver'],
+  },
+};

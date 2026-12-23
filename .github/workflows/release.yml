@@ -464,6 +464,39 @@ jobs:
           npm ci --no-audit --no-fund
           npm run conformance
 
+  # The same random inputs through every port, failing on any difference between
+  # them that has no issue (fuzz/README.md, runtime#105). Every run takes the one
+  # default seed, so a change fails only for what it did; the weekly run takes a
+  # new one. It gates every publish, through preflight.
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with: { node-version: "22.23.4" }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: { python-version: "3.12.15" }
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # the stable branch; the toolchain is pinned below
+        with: { toolchain: 1.99.1 }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: "**/go.sum"
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with: { dotnet-version: "8.0.426" }
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with: { distribution: temurin, java-version: "17.0.21+9" }
+      - run: npm ci --no-audit --no-fund
+      - run: node --test fuzz/compare.test.mjs
+      - name: every port gives the same answer to the same random inputs
+        env:
+          INPUTS: ${{ github.event_name == 'schedule' && '--seed random --count 20000' || '' }}
+        run: |
+          image=$(sed -nE 's/^    container: (swift:.*)$/\1/p' .github/workflows/release.yml)
+          [ -n "$image" ] || { echo "::error::test-swift names no swift container in release.yml, and Swift's driver runs in the one it names"; exit 1; }
+          export KANONAK_FUZZ_SWIFT="docker run --rm -v $PWD:$PWD -w $PWD $image"
+          node fuzz/run.mjs $INPUTS
+
   # =============== PUBLISH (only on publish; gated by the production env) ===============
   # ============ PREFLIGHT (desired-state consistency, BEFORE any publish) ============
   # Run 31351406679's lesson: the drift guards inside publish-go/publish-swift
@@ -478,6 +511,7 @@ jobs:
   # touched. release-audit remains the post-publish verification of the same
   # invariants against the public registries.
   preflight:
+    needs: fuzz
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

@@ -75,6 +75,9 @@ Each `vectors/` directory is the shared conformance contract: every language
 implementation is tested against the same `(input → canonical form, content
 hash, serialization)` golden vectors.
 
+[`fuzz/`](./fuzz/README.md) runs the same random inputs through every port of
+`kanonak-canonical`, and fails on any difference the vectors don't hold.
+
 ## Published packages
 
 | Language | Registry | `canonical` | `codec` | `expression` | `wire` |

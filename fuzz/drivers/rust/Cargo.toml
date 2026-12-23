@@ -1,0 +1,10 @@
+[package]
+name = "kanonak-fuzz-driver"
+version = "1.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+kanonak-canonical = { path = "../../../kanonak-canonical/rust" }
+
+[workspace]
