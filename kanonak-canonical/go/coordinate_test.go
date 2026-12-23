@@ -1,6 +1,9 @@
 package canonical
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 func TestCoordinateParseVectors(t *testing.T) {
 	doc := readVectors(t, "coordinate-vectors.json")
@@ -137,5 +140,22 @@ func TestCoordinateReadableVectors(t *testing.T) {
 		if got := IsReadableBy(ver(v["written"]), ver(v["reader"])); got != expected {
 			t.Errorf("[%s] IsReadableBy expected %v, got %v", id, expected, got)
 		}
+	}
+}
+
+// No shared case: how large a number may be differs between the languages.
+func TestAVersionNumberBeyondAnIntIsRefused(t *testing.T) {
+	const maxInt64 = "9223372036854775807"
+	for _, version := range []string{"9223372036854775808.0.0", "1.9223372036854775808.0", "1.0.99999999999999999999"} {
+		if got, err := ParseCoordinate("example.org/pkg@" + version + "/Name"); err == nil {
+			t.Errorf("[%s] expected an error, got %+v", version, *got.Version)
+		}
+		if got, err := ParsePackageCoordinate("example.org/pkg@" + version); err == nil {
+			t.Errorf("[%s] expected an error, got %+v", version, got.Version)
+		}
+	}
+	got, err := ParsePackageCoordinate("example.org/pkg@1.0." + maxInt64)
+	if err != nil || strconv.Itoa(got.Version.Patch) != maxInt64 {
+		t.Errorf("[%s] expected it read exactly, got %+v, %v", maxInt64, got.Version, err)
 	}
 }

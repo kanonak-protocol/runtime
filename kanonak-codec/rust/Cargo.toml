@@ -1,6 +1,6 @@
 [package]
 name = "kanonak-codec"
-version = "3.3.7"
+version = "3.3.8"
 edition = "2021"
 authors = ["Kanonak Maintainers (https://github.com/kanonak-protocol/runtime)"]
 description = "Kanonak codec runtime (Rust port). Builds the canonical input model from typed nodes + an embedded CodecSchema and content-addresses it via kanonak-canonical."
@@ -10,7 +10,7 @@ homepage = "https://kanonak.org"
 repository = "https://github.com/kanonak-protocol/runtime"
 
 [dependencies]
-kanonak-canonical = { version = "1.3.3", path = "../../kanonak-canonical/rust" }
+kanonak-canonical = { version = "1.3.4", path = "../../kanonak-canonical/rust" }
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip, since serde_json otherwise reads some numbers as their neighbour: 8855166052220751.0 as ...750 (runtime#125).
 serde_json = { version = "1", features = ["float_roundtrip"] }

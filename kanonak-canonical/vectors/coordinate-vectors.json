@@ -249,6 +249,36 @@
       "id": "mark-after-version-digit",
       "input": "example.org/pkg@1\u0301.0.0/Name",
       "expectError": true
+    },
+    {
+      "id": "largest-number-every-language-reads",
+      "input": "example.org/pkg@2147483647.0.2147483647/Name",
+      "expected": {
+        "publisher": "example.org",
+        "package": "pkg",
+        "name": "Name",
+        "version": { "major": 2147483647, "minor": 0, "patch": 2147483647 }
+      }
+    },
+    {
+      "id": "pre-release-suffix",
+      "input": "example.org/pkg@1.0.0-alpha/Name",
+      "expectError": true
+    },
+    {
+      "id": "pre-release-suffix-with-a-digit",
+      "input": "example.org/pkg@1.0.0-rc1/Name",
+      "expectError": true
+    },
+    {
+      "id": "build-metadata",
+      "input": "example.org/pkg@1.0.0+5/Name",
+      "expectError": true
+    },
+    {
+      "id": "leading-v",
+      "input": "example.org/pkg@v1.0.0/Name",
+      "expectError": true
     }
   ],
   "packageParseVectors": [
@@ -453,6 +483,35 @@
     {
       "id": "mark-after-version-digit",
       "input": "example.org/pkg@1.0.0\u0301",
+      "expectError": true
+    },
+    {
+      "id": "largest-number-every-language-reads",
+      "input": "example.org/pkg@2147483647.0.2147483647",
+      "expected": {
+        "publisher": "example.org",
+        "package": "pkg",
+        "version": { "major": 2147483647, "minor": 0, "patch": 2147483647 }
+      }
+    },
+    {
+      "id": "pre-release-suffix",
+      "input": "example.org/pkg@1.0.0-alpha",
+      "expectError": true
+    },
+    {
+      "id": "pre-release-suffix-with-a-digit",
+      "input": "example.org/pkg@1.0.0-rc1",
+      "expectError": true
+    },
+    {
+      "id": "build-metadata",
+      "input": "example.org/pkg@1.0.0+5",
+      "expectError": true
+    },
+    {
+      "id": "leading-v",
+      "input": "example.org/pkg@v1.0.0",
       "expectError": true
     }
   ],

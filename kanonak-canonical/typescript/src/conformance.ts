@@ -90,6 +90,18 @@ for (const v of ff.vectors) {
 }
 console.log(`full-form-vectors: ${fpass}/${ff.vectors.length} pass`);
 
+// No shared case: how large a number may be differs between the languages.
+let vpass = 0;
+const beyondExact = ['9007199254740992.0.0', '1.9007199254740993.0', '1.0.99999999999999999999'];
+for (const version of beyondExact) {
+  for (const read of [() => parseCoordinate(`example.org/pkg@${version}/Name`), () => parsePackageCoordinate(`example.org/pkg@${version}`)]) {
+    try { const got = read(); fails++; console.error(`version ${version}: expected an error, got ${JSON.stringify(got.version)}`); } catch { vpass++; }
+  }
+}
+if (parsePackageCoordinate('example.org/pkg@1.0.9007199254740991').version.patch === 9007199254740991) vpass++;
+else { fails++; console.error('version 1.0.9007199254740991: expected it read exactly'); }
+console.log(`version numbers beyond exact (TypeScript only): ${vpass}/${beyondExact.length * 2 + 1} pass`);
+
 const co = read('coordinate-vectors.json');
 let cpass = 0;
 for (const v of co.parseVectors) {
