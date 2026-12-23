@@ -74,11 +74,11 @@ def run_lexical(path):
                 fail += 1
                 print(f"  FAIL [{vid}] expected '{v['expected']}', got '{actual}'")
         except Exception as e:  # noqa: BLE001
-            if expect_error:
+            if expect_error and type(e) is ValueError:
                 pas += 1
             else:
                 fail += 1
-                print(f"  FAIL [{vid}] threw: {e}")
+                print(f"  FAIL [{vid}] threw {type(e).__name__}: {e}")
     print(f"{Path(path).stem}: {pas}/{total} pass, {fail} fail")
     return fail
 

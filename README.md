@@ -104,6 +104,12 @@ Tags `v0.2.0`–`v0.4.0` predate the root `Package.swift` and cannot resolve, so
 `KanonakCanonical` + `KanonakCodec` only. **`KanonakExpression` and
 `KanonakWire` require `v0.6.0` or later.**
 
+**Before `v3.12.2`, `KanonakCanonical` on Linux didn't normalize some rare text to Unicode's NFC, so its hash was wrong:**
+Hangul whose final consonant is a character of its own, a character above U+FFFF followed by a combining mark, and a
+combining mark that decomposes into several, such as Tibetan's U+0F73, after another mark. If you stored a hash of a
+package holding such text, compute it again
+([runtime#109](https://github.com/kanonak-protocol/runtime/issues/109)).
+
 The `kanonak-codec` Wasm component ships as a wkg-format OCI artifact, tagged
 with the codec version:
 
