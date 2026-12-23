@@ -241,6 +241,7 @@ public final class Driver {
 
     private String result() {
         String what = token();
+        if (what.startsWith("wire-")) return encode(Wire.wired(what, tokens));
         if (what.equals("matches")) {
             Predicate<String> test = Expression.compileMatches(text());
             return encode(String.join("", many(() -> test.test(text()) ? "1" : "0")));

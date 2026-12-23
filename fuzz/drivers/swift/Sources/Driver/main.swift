@@ -211,6 +211,7 @@ func evaluated(_ reader: inout Reader) throws -> String {
 func result(_ line: Substring) throws -> String {
     var reader = Reader(tokens: line.split(separator: " ")[...])
     let what = reader.token()
+    if what.hasPrefix("wire-") { return encode(try wired(what, reader.tokens)) }
     if what == "matches" {
         let test = try compileMatches(text(reader.token()))
         return encode(reader.many { test(text($0.token())) ? "1" : "0" }.joined())

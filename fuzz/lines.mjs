@@ -19,6 +19,7 @@ function shownInput(what, tokens) {
   if (isNode(what)) return shownNode(what, new Terms(tokens));
   if (isTree(what)) return `${what} ${shownExpression(new Terms(tokens))}`;
   if (what === 'concat') return `concat ${shownParts(new Terms(tokens))}`;
+  if (isBytes(what)) return [what, ...tokens.map(shownStep)].join(' ');
   return [what, ...tokens.map((token) => (isText(token) ? visible(decoded(token)) : token))].join(' ');
 }
 
@@ -26,10 +27,15 @@ function shownAnswer(kind, text) {
   if (isTree(kind)) return shownTrace(new Terms(text.split(' ')));
   if (isWire(kind)) return shownWire(new Terms(text.split(' ')));
   if (kind === 'concat') return new Terms(text.split(' ')).term();
+  if (isBytes(kind)) return text.split(' ').map(shownStep).join(' ');
   return visible(text);
 }
 
 const isNode = (kind) => ['package', 'write', 'read', 'is'].includes(kind);
+
+/** `wire`'s reads and writes, each a step with its own answer. */
+const isBytes = (kind) => kind === 'wire-read' || kind === 'wire-write';
+const shownStep = (step) => step.replace(/(^|:)(x([0-9a-f]{2})*)$/, (_, before, token) => before + visible(decoded(token)));
 
 export const isTree = (kind) => kind === 'evaluate' || kind === 'near';
 
