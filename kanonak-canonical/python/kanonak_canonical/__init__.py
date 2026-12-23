@@ -105,6 +105,7 @@ class PackageCoordinate:
 
 _VERSION_PART = re.compile(r"0|[1-9][0-9]*")  # exactly 0, or no leading zero
 _WHITESPACE = re.compile(r"\s")
+_XML_WHITESPACE = "\t\n\r "
 
 
 def _parse_version(text: str) -> Optional[CoordinateVersion]:
@@ -324,7 +325,7 @@ _TIME = re.compile(r"^([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}
 
 
 def canonical_integer(raw: str) -> str:
-    t = raw.strip()
+    t = raw.strip(_XML_WHITESPACE)
     if not _INTEGER.match(t):
         raise ValueError(f"canonicalInteger: '{raw}' invalid")
     sign, digits = "", t
@@ -339,7 +340,7 @@ def canonical_integer(raw: str) -> str:
 
 
 def canonical_decimal(raw: str) -> str:
-    t = raw.strip()
+    t = raw.strip(_XML_WHITESPACE)
     m = _DECIMAL.match(t)
     int_raw = m.group(2) if m else ""
     frac_raw = m.group(3) or "" if m else ""
@@ -388,7 +389,7 @@ def _ecmascript_double_token(d: float) -> str:
 
 
 def _canonical_ieee(raw: str, single: bool, label: str) -> str:
-    t = raw.strip()
+    t = raw.strip(_XML_WHITESPACE)
     if t == "NaN":
         return "NaN"
     if t == "INF":
@@ -416,7 +417,7 @@ def canonical_float(raw: str) -> str:
 
 
 def canonical_boolean(raw: str) -> str:
-    t = raw.strip()
+    t = raw.strip(_XML_WHITESPACE)
     if t in ("true", "1"):
         return "true"
     if t in ("false", "0"):
@@ -429,7 +430,7 @@ def canonical_string(raw: str) -> str:
 
 
 def canonical_language_tag(tag: str) -> str:
-    subs = tag.strip().split("-")
+    subs = tag.strip(_XML_WHITESPACE).split("-")
     if not subs or subs[0] == "":
         raise ValueError(f"canonicalLanguageTag: '{tag}' invalid")
     out = []
@@ -446,14 +447,14 @@ def canonical_language_tag(tag: str) -> str:
 
 
 def canonical_hex_binary(raw: str) -> str:
-    t = raw.strip()
+    t = raw.strip(_XML_WHITESPACE)
     if not _HEX.match(t):
         raise ValueError(f"canonicalHexBinary: '{raw}' invalid")
     return t.upper()
 
 
 def canonical_base64(raw: str) -> str:
-    stripped = re.sub(r"\s+", "", raw)
+    stripped = re.sub(f"[{_XML_WHITESPACE}]+", "", raw)
     if not _BASE64.match(stripped) or len(stripped) % 4 != 0:
         raise ValueError(f"canonicalBase64: '{raw}' invalid")
     data = _base64.b64decode(stripped, validate=True)
@@ -545,7 +546,7 @@ def _canonical_tz(tz: Optional[str]) -> str:
 
 def canonical_date_time(raw: str) -> str:
     what = "canonicalDateTime"
-    m = _DATE_TIME.match(raw.strip())
+    m = _DATE_TIME.match(raw.strip(_XML_WHITESPACE))
     if not m:
         raise ValueError(f"{what}: '{raw}' invalid")
     yy, mo, dd, hh, mi, ss, frac, tz = m.groups()
@@ -566,7 +567,7 @@ def canonical_date_time(raw: str) -> str:
 
 def canonical_date(raw: str) -> str:
     what = "canonicalDate"
-    m = _DATE.match(raw.strip())
+    m = _DATE.match(raw.strip(_XML_WHITESPACE))
     if not m:
         raise ValueError(f"{what}: '{raw}' invalid")
     yy, mo, dd, tz = m.groups()
@@ -577,7 +578,7 @@ def canonical_date(raw: str) -> str:
 
 def canonical_time(raw: str) -> str:
     what = "canonicalTime"
-    m = _TIME.match(raw.strip())
+    m = _TIME.match(raw.strip(_XML_WHITESPACE))
     if not m:
         raise ValueError(f"{what}: '{raw}' invalid")
     hh, mi, ss, frac, tz = m.groups()

@@ -72,8 +72,11 @@ private func matches(_ re: Regex<AnyRegexOutput>, _ s: String) -> Bool {
     (try? re.wholeMatch(in: s)) != nil
 }
 
+/// All that XML Schema counts as whitespace.
+private let xmlWhitespace = CharacterSet(charactersIn: "\t\n\r ")
+
 private func trimmed(_ raw: String) -> String {
-    raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    raw.trimmingCharacters(in: xmlWhitespace)
 }
 
 public func canonicalInteger(_ raw: String) throws -> String {
@@ -306,7 +309,7 @@ public func canonicalHexBinary(_ raw: String) throws -> String {
 }
 
 public func canonicalBase64(_ raw: String) throws -> String {
-    let stripped = String(raw.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) })
+    let stripped = String(raw.unicodeScalars.filter { !xmlWhitespace.contains($0) })
     guard matches(base64Re, stripped), stripped.count % 4 == 0,
           let bytes = Data(base64Encoded: stripped) else {
         throw CanonicalError("canonicalBase64: '\(raw)' invalid")

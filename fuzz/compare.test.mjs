@@ -31,7 +31,6 @@ test('a difference with no issue is unexplained, and its report shows the input 
 
 test('each known difference is explained by its own issue', () => {
   const cases = [
-    [107, lexical('integer', '\u00a01'), answers(accepts('1'), { java: '!' })],
     [111, lexical('string', '\u06e1\u089a'), answers(accepts('\u089a\u06e1'), { java: accepts('\u06e1\u089a') })],
     [115, lexical('string', '\u{10061}\u0301'), answers(accepts('\u{10061}\u0301'), { go: accepts('\u00e1') })],
   ];
@@ -47,8 +46,7 @@ test('a known issue explains only its own port and its own difference', () => {
   const cases = [
     [lexical('float', '16.11'), answers(accepts('16.110000610351562'), { rust: accepts('16.110000610351563') })],
     [lexical('string', '\uac00\u11a8'), answers(accepts('\uac01'), { go: accepts('\uac00\u11a8') })],
-    [lexical('integer', ' 1'), answers(accepts('1'), { java: '!' })],
-    [lexical('integer', '\u00a01'), answers(accepts('1'), { java: accepts('2') })],
+    [lexical('integer', '\u00a01'), answers('!', { rust: accepts('1') })],
     [lexical('float', '1e44'), answers('!', { python: '?OverflowError' })],
     [lexical('string', '\u{10061}\u0301'), answers(accepts('\u{10061}\u0301'), { swift: accepts('\u00e1') })],
     [lexical('string', '\u{10061}\u0301'), answers(accepts('\u{10061}\u0301'), { go: accepts('\u00e9') })],
@@ -78,13 +76,13 @@ test('a package whose text and own hash both differ is explained by the issue ab
 });
 
 test('one explained port never hides another that is not', () => {
-  const [difference] = compared(lexical('integer', '\u00a01'), answers(accepts('1'), { java: '!', go: accepts('2') }));
+  const [difference] = compared(lexical('string', '\u{10061}\u0301'), answers(accepts('\u{10061}\u0301'), { go: accepts('\u00e1'), java: accepts('x') }));
   assert.equal(difference.unexplained, true);
 });
 
 test('an issue that no difference shows is gone', () => {
-  const differences = compared(lexical('integer', '\u00a01'), answers(accepts('1'), { java: '!' }));
-  assert.deepEqual(gone(differences, KNOWN), KNOWN.map((k) => k.issue).filter((issue) => issue !== 107));
+  const differences = compared(lexical('string', '\u{10061}\u0301'), answers(accepts('\u{10061}\u0301'), { go: accepts('\u00e1') }));
+  assert.deepEqual(gone(differences, KNOWN), KNOWN.map((k) => k.issue).filter((issue) => issue !== 115));
 });
 
 test('a seed gives the same inputs every time, and another seed gives others', () => {

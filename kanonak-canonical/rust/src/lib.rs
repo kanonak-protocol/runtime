@@ -120,6 +120,9 @@ pub fn carrier_of(datatype_uri: &str) -> Option<Carrier> {
 #[derive(Debug)]
 pub struct CanonError(pub String);
 
+/// All that XML Schema counts as whitespace.
+const XML_WHITESPACE: &[char] = &['\t', '\n', '\r', ' '];
+
 macro_rules! re {
     ($s:expr) => {{
         static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
@@ -128,7 +131,7 @@ macro_rules! re {
 }
 
 pub fn canonical_integer(raw: &str) -> Result<String, CanonError> {
-    let t = raw.trim();
+    let t = raw.trim_matches(XML_WHITESPACE);
     if !re!(r"^[+-]?[0-9]+$").is_match(t) {
         return Err(CanonError(format!("canonicalInteger: '{}' invalid", raw)));
     }
@@ -149,7 +152,7 @@ pub fn canonical_integer(raw: &str) -> Result<String, CanonError> {
 }
 
 pub fn canonical_decimal(raw: &str) -> Result<String, CanonError> {
-    let t = raw.trim();
+    let t = raw.trim_matches(XML_WHITESPACE);
     let caps = re!(r"^([+-]?)([0-9]*)(?:\.([0-9]*))?$")
         .captures(t)
         .ok_or_else(|| CanonError(format!("canonicalDecimal: '{}' invalid", raw)))?;
@@ -185,7 +188,7 @@ pub fn canonical_decimal(raw: &str) -> Result<String, CanonError> {
 }
 
 fn canonical_ieee(raw: &str, single: bool, label: &str) -> Result<String, CanonError> {
-    let t = raw.trim();
+    let t = raw.trim_matches(XML_WHITESPACE);
     if t == "NaN" {
         return Ok("NaN".to_string());
     }
@@ -274,7 +277,7 @@ pub fn canonical_float(raw: &str) -> Result<String, CanonError> {
 }
 
 pub fn canonical_boolean(raw: &str) -> Result<String, CanonError> {
-    let t = raw.trim();
+    let t = raw.trim_matches(XML_WHITESPACE);
     if t == "true" || t == "1" {
         Ok("true".to_string())
     } else if t == "false" || t == "0" {
@@ -289,7 +292,7 @@ pub fn canonical_string(raw: &str) -> String {
 }
 
 pub fn canonical_language_tag(tag: &str) -> Result<String, CanonError> {
-    let subs: Vec<&str> = tag.trim().split('-').collect();
+    let subs: Vec<&str> = tag.trim_matches(XML_WHITESPACE).split('-').collect();
     if subs.is_empty() || subs[0].is_empty() {
         return Err(CanonError(format!(
             "canonicalLanguageTag: '{}' invalid",
@@ -319,7 +322,7 @@ pub fn canonical_language_tag(tag: &str) -> Result<String, CanonError> {
 }
 
 pub fn canonical_hex_binary(raw: &str) -> Result<String, CanonError> {
-    let t = raw.trim();
+    let t = raw.trim_matches(XML_WHITESPACE);
     if !re!(r"^([0-9A-Fa-f]{2})*$").is_match(t) {
         return Err(CanonError(format!("canonicalHexBinary: '{}' invalid", raw)));
     }
@@ -327,7 +330,7 @@ pub fn canonical_hex_binary(raw: &str) -> Result<String, CanonError> {
 }
 
 pub fn canonical_base64(raw: &str) -> Result<String, CanonError> {
-    let stripped: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    let stripped: String = raw.chars().filter(|c| !XML_WHITESPACE.contains(c)).collect();
     if !re!(r"^[A-Za-z0-9+/]*={0,2}$").is_match(&stripped) || stripped.len() % 4 != 0 {
         return Err(CanonError(format!("canonicalBase64: '{}' invalid", raw)));
     }
@@ -552,7 +555,7 @@ pub fn canonical_date_time(raw: &str) -> Result<String, CanonError> {
     let what = "canonicalDateTime";
     let caps =
         re!(r"^(-?[0-9]{4,})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})?$")
-            .captures(raw.trim())
+            .captures(raw.trim_matches(XML_WHITESPACE))
             .ok_or_else(|| CanonError(format!("{}: '{}' invalid", what, raw)))?;
     let g = |i: usize| caps.get(i).map(|m| m.as_str()).unwrap_or("");
     let fraction = canonical_fraction(g(7));
@@ -583,7 +586,7 @@ pub fn canonical_date_time(raw: &str) -> Result<String, CanonError> {
 pub fn canonical_date(raw: &str) -> Result<String, CanonError> {
     let what = "canonicalDate";
     let caps = re!(r"^(-?[0-9]{4,})-([0-9]{2})-([0-9]{2})(Z|[+-][0-9]{2}:[0-9]{2})?$")
-        .captures(raw.trim())
+        .captures(raw.trim_matches(XML_WHITESPACE))
         .ok_or_else(|| CanonError(format!("{}: '{}' invalid", what, raw)))?;
     let g = |i: usize| caps.get(i).map(|m| m.as_str()).unwrap_or("");
     let civil = civil_of(g(1), g(2), g(3), what, raw)?;
@@ -594,7 +597,7 @@ pub fn canonical_date(raw: &str) -> Result<String, CanonError> {
 pub fn canonical_time(raw: &str) -> Result<String, CanonError> {
     let what = "canonicalTime";
     let caps = re!(r"^([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})?$")
-        .captures(raw.trim())
+        .captures(raw.trim_matches(XML_WHITESPACE))
         .ok_or_else(|| CanonError(format!("{}: '{}' invalid", what, raw)))?;
     let g = |i: usize| caps.get(i).map(|m| m.as_str()).unwrap_or("");
     let fraction = canonical_fraction(g(4));

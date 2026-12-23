@@ -18,6 +18,17 @@
  */
 import { lenientVersionlessKey } from './Coordinate.js';
 
+/** All that XML Schema counts as whitespace. */
+const XML_WHITESPACE = '\t\n\r ';
+
+function trimmed(raw: string): string {
+  let start = 0;
+  let end = raw.length;
+  while (start < end && XML_WHITESPACE.includes(raw[start]!)) start++;
+  while (end > start && XML_WHITESPACE.includes(raw[end - 1]!)) end--;
+  return raw.slice(start, end);
+}
+
 /** The closed set of canonical-form carriers (v1). */
 export enum Carrier {
   Integer = 'integer',
@@ -85,7 +96,7 @@ export function carrierOf(datatypeUri: string): Carrier | undefined {
 
 /** Canonical `xsd:integer`: optional `-`, no leading zeros, `0` for zero, never `-0`/`+`. */
 export function canonicalInteger(raw: string): string {
-  const token = raw.trim();
+  const token = trimmed(raw);
   if (!/^[+-]?\d+$/.test(token)) {
     throw new Error(`canonicalInteger: '${raw}' is not a valid xsd:integer lexical`);
   }
@@ -96,7 +107,7 @@ export function canonicalInteger(raw: string): string {
 
 /** Canonical `xsd:decimal`: minimal value form; trailing-zero/`-0` collapse. */
 export function canonicalDecimal(raw: string): string {
-  const token = raw.trim();
+  const token = trimmed(raw);
   const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(token);
   if (!m || (m[2] === '' && (m[3] ?? '') === '')) {
     throw new Error(`canonicalDecimal: '${raw}' is not a valid xsd:decimal lexical`);
@@ -112,7 +123,7 @@ export function canonicalDecimal(raw: string): string {
 // --- IEEE carriers — shortest round-tripping decimal (RFC 8785). ------------
 
 function canonicalIeee(raw: string, round: (n: number) => number, label: string): string {
-  const token = raw.trim();
+  const token = trimmed(raw);
   if (token === 'NaN') return 'NaN';
   if (token === 'INF') return 'INF';
   if (token === '-INF') return '-INF';
@@ -141,7 +152,7 @@ export function canonicalFloat(raw: string): string {
 
 /** Canonical `xsd:boolean`: `true` / `false` (accepts `1`/`0`). */
 export function canonicalBoolean(raw: string): string {
-  const token = raw.trim();
+  const token = trimmed(raw);
   if (token === 'true' || token === '1') return 'true';
   if (token === 'false' || token === '0') return 'false';
   throw new Error(`canonicalBoolean: '${raw}' is not a valid xsd:boolean lexical`);
@@ -166,7 +177,7 @@ export function canonicalLangString(value: string, lang: string): { value: strin
 
 /** BCP 47 canonical case by subtag position. */
 export function canonicalLanguageTag(tag: string): string {
-  const subtags = tag.trim().split('-');
+  const subtags = trimmed(tag).split('-');
   if (subtags.length === 0 || subtags[0] === '') {
     throw new Error(`canonicalLanguageTag: '${tag}' is not a valid language tag`);
   }
@@ -186,7 +197,7 @@ export function canonicalLanguageTag(tag: string): string {
 
 /** Canonical `xsd:hexBinary`: uppercase hex digits, even length. */
 export function canonicalHexBinary(raw: string): string {
-  const token = raw.trim();
+  const token = trimmed(raw);
   if (!/^([0-9A-Fa-f]{2})*$/.test(token)) {
     throw new Error(`canonicalHexBinary: '${raw}' is not a valid xsd:hexBinary lexical`);
   }
@@ -195,7 +206,7 @@ export function canonicalHexBinary(raw: string): string {
 
 /** Canonical `xsd:base64Binary`: RFC 4648, canonical padding, no line breaks. */
 export function canonicalBase64(raw: string): string {
-  const stripped = raw.replace(/\s+/g, '');
+  const stripped = raw.replace(/[\t\n\r ]+/g, '');
   if (!/^[A-Za-z0-9+/]*={0,2}$/.test(stripped) || stripped.length % 4 !== 0) {
     throw new Error(`canonicalBase64: '${raw}' is not a valid xsd:base64Binary lexical`);
   }
@@ -339,7 +350,7 @@ const TIME_RE = /^(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
 /** Canonical `xsd:dateTime`. Offset-bearing -> UTC `Z`; timezone-less -> floating; 24:00:00 -> next day. */
 export function canonicalDateTime(raw: string): string {
   const what = 'canonicalDateTime';
-  const m = DATETIME_RE.exec(raw.trim());
+  const m = DATETIME_RE.exec(trimmed(raw));
   if (!m) throw new Error(`${what}: '${raw}' is not a valid xsd:dateTime lexical`);
   const [, yy, mo, dd, hh, mi, ss, frac, tz] = m;
   const fraction = canonicalFraction(frac);
@@ -360,7 +371,7 @@ export function canonicalDateTime(raw: string): string {
 /** Canonical `xsd:date`: lexical only — canonical year width + tz spelling, NO UTC shift. */
 export function canonicalDate(raw: string): string {
   const what = 'canonicalDate';
-  const m = DATE_RE.exec(raw.trim());
+  const m = DATE_RE.exec(trimmed(raw));
   if (!m) throw new Error(`${what}: '${raw}' is not a valid xsd:date lexical`);
   const [, yy, mo, dd, tz] = m;
   const civil = civilOf(yy, mo, dd, what, raw);
@@ -371,7 +382,7 @@ export function canonicalDate(raw: string): string {
 /** Canonical `xsd:time`: lexical only; `24:00:00` -> `00:00:00`. */
 export function canonicalTime(raw: string): string {
   const what = 'canonicalTime';
-  const m = TIME_RE.exec(raw.trim());
+  const m = TIME_RE.exec(trimmed(raw));
   if (!m) throw new Error(`${what}: '${raw}' is not a valid xsd:time lexical`);
   const [, hh, mi, ss, frac, tz] = m;
   const fraction = canonicalFraction(frac);
