@@ -858,6 +858,12 @@ function foldUriSegment(type: string, source: Value): Value {
 // whose binding evaluates each part and hands the values here.
 // ---------------------------------------------------------------------------
 
+/** Adds a list's items, one level, or any other value itself. Never `push(...value)`: a long list overflows the stack as arguments. */
+function addTo(out: Value[], value: Value): void {
+  if (!Array.isArray(value)) out.push(value);
+  else for (const item of value) out.push(item);
+}
+
 /** One part of a `Concat`, as a host evaluated it: the part's node type, and its value. */
 export interface ConcatPart {
   readonly type: string;
@@ -880,8 +886,7 @@ export function concat(parts: readonly ConcatPart[]): Value[] {
         'A part that may be absent must say so: wrap it in a When, or give it a Fallback.',
       );
     }
-    if (Array.isArray(value)) out.push(...value);
-    else out.push(value);
+    addTo(out, value);
   });
   return out;
 }
@@ -1161,8 +1166,7 @@ function evalNode<C>(
       } else if (node.type === `${TX}/ForEach`) {
         // Flatten one level; an empty list contributes nothing — which is
         // exactly the absence rule doing the reference engine's skip.
-        if (Array.isArray(v)) out.push(...v);
-        else out.push(v);
+        addTo(out, v);
       } else {
         out.push(v);
       }
@@ -1399,8 +1403,7 @@ export function explain<C = unknown>(
         if (n.type === `${TX}/Filter`) {
           if (truthy(requireNumber(v, 'Filter predicate'))) out.push(el);
         } else if (n.type === `${TX}/ForEach`) {
-          if (Array.isArray(v)) out.push(...v);
-          else out.push(v);
+          addTo(out, v);
         } else {
           out.push(v);
         }

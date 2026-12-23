@@ -131,6 +131,12 @@ internal sealed class Driver
             return Encode(Datatypes.CanonicalScalarLexical(carrier, Text()));
         }
         if (what == "evaluate" || what == "near") return Evaluated();
+        if (what == "concat") return Encode(Written(Expr.Concat(Many(() => new ConcatPart(Text(), Term())))));
+        if (what == "normalize")
+        {
+            NormalizeKind kind = Expr.NormalizeKindNamed(Text());
+            return Encode(Expr.Normalize(Text(), kind));
+        }
         var package = new Package(Many(() => new Subject(Text(), Statements())));
         return Encode(CanonicalForm.Serialize(package)) + " " + CanonicalForm.Hash(package);
     }

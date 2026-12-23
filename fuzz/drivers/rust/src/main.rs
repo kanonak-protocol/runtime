@@ -3,8 +3,8 @@ use kanonak_canonical::{
     Subject, Value,
 };
 use kanonak_expression::{
-    align, evaluate_with_options, explain, ClosureTable, EvalOptions, EvalValue, ExpressionError, MatchesPattern,
-    TraceNode,
+    align, concat, evaluate_with_options, explain, normalize, ClosureTable, ConcatPart, EvalOptions, EvalValue,
+    ExpressionError, MatchesPattern, NormalizeKind, TraceNode,
 };
 use serde_json::{Map, Value as Json};
 use std::collections::HashMap;
@@ -202,6 +202,14 @@ fn result(line: &str) -> Result<String, Refused> {
             return Ok(encode(&answers.concat()));
         }
         "evaluate" | "near" => return evaluated(&mut reader),
+        "concat" => {
+            let parts = reader.many(|r| ConcatPart { typ: r.text(), value: r.bound() });
+            return Ok(encode(&written(&EvalValue::List(concat(parts)?))));
+        }
+        "normalize" => {
+            let kind: NormalizeKind = reader.text().parse()?;
+            return Ok(encode(&normalize(&reader.text(), kind)));
+        }
         _ => {}
     }
     let subjects = reader.many(|r| Subject { uri: text(r.token()), statements: r.statements() });

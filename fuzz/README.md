@@ -1,10 +1,11 @@
 # Fuzzing the ports against each other
 
 Runs the same random inputs through a library in all seven languages, and fails when any two ports answer differently
-or any port crashes. The shared vectors hold the cases someone thought of. This finds the others.
+any port crashes, or one takes far too long. The shared vectors hold the cases someone thought of. This finds the others.
 
 It covers `kanonak-canonical`, each carrier's lexical form, and whole packages through the canonical form and hash, and in
-`kanonak-expression`, the patterns of `Matches` and whole expression trees, by `evaluate`, `explain` and `align`.
+`kanonak-expression`, the patterns of `Matches`, whole expression trees, by `evaluate`, `explain` and `align`, and the two
+functions a host calls itself, `normalize` and `concat`.
 
 ```sh
 npm ci
@@ -41,6 +42,8 @@ its UTF-8, so no port's own reading of JSON or of a line comes into it.
 | `matches {pattern} {n} {text}{n}` | n texts to test against a pattern |
 | `evaluate {bindings} {closures} {node}` | an expression, the variables the host binds, and the closures its orderings use |
 | `near {bindings} {closures} {node}` | the same, for `Exp`, `Ln`, `Log10` and `Power`, whose last digits are each language's own |
+| `normalize {kind} {text}` | a text to normalize, and the kind's name, which may be no kind's |
+| `concat {n} ({type} {term}){n}` | n parts, each its node's type and its value |
 
 `{statements}` is `{n} ({predicate} {value}){n}`, and `{value}` is one of `l {datatype} {text}`, `w {text}` (raw),
 `r {uri}`, `e {name or -} {statements}` (embedded) and `i {n} {value}{n}` (a list).
@@ -52,7 +55,7 @@ and `{closures}` is `{n} ({property} {n} ({from} {n} {to}{n}){n}){n}`. The host 
 
 | Outcome line | |
 |---|---|
-| `={hex}`, and the hash after it for a package | the canonical text, a `1` or a `0` for each text tested, or an expression's trace |
+| `={hex}`, and the hash after it for a package | the canonical text, a `1` or a `0` for each text tested, or an expression's trace, or the list of `concat` |
 | `!` | refused, by the error the port documents for that |
 | `?{error}` | any other error, which always fails the run |
 

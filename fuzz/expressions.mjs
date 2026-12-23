@@ -1,6 +1,6 @@
 import { Random } from './random.mjs';
 
-const tx = (name) => `kanonak.org/transformations/${name}`;
+export const tx = (name) => `kanonak.org/transformations/${name}`;
 const math = (name) => `kanonak.org/math/${name}`;
 const ORDERING = 'example.org/order/above';
 const SAME = 'example.org/host/Same';
@@ -19,7 +19,7 @@ const DECIMALS = ['1.0', '-0', '+5', '.5', '5.', '007', '0.49729603715008125', '
 const BOUND = { n: 'number', s: 'string', r: 'ref', ns: 'numbers', ss: 'strings', rs: 'refs', mixed: 'mixed', none: 'none' };
 
 /** Random expression trees, most of whose operands are of the kind their operator needs. A term is written by `encode`. */
-class Expressions {
+export class Expressions {
   constructor(seed) {
     this.random = new Random(seed);
   }
@@ -190,12 +190,12 @@ class Expressions {
   }
 }
 
-const node = (type, fields) => ({ type, fields: Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) });
-const text = (value) => 'x' + Buffer.from(value, 'utf8').toString('hex');
+export const node = (type, fields) => ({ type, fields: Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) });
+export const text = (value) => 'x' + Buffer.from(value, 'utf8').toString('hex');
 const counted = (items) => [String(items.length), ...items.flat()];
 
 /** README.md's `{term}`. */
-function encode(term) {
+export function encode(term) {
   if (typeof term === 'string') return [text(term)];
   if (typeof term === 'boolean') return [term ? 't' : 'f'];
   if (typeof term === 'number') {
