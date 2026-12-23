@@ -1,10 +1,14 @@
-import { readInput, readOutcome } from './lines.mjs';
+import { isNear, readInput, readOutcome } from './lines.mjs';
 
 /** Which ports gave each outcome to one input, the most given first. */
-function answersTo(byPort, at) {
+function answersTo(byPort, at, kind) {
   const found = new Map();
-  for (const [port, outcomes] of Object.entries(byPort)) found.set(outcomes[at], [...(found.get(outcomes[at]) ?? []), port]);
-  return [...found].map(([outcome, ports]) => ({ outcome: readOutcome(outcome), ports })).sort((a, b) => b.ports.length - a.ports.length);
+  for (const [port, outcomes] of Object.entries(byPort)) {
+    const same = kind === 'near' ? [...found.keys()].find((outcome) => isNear(outcome, outcomes[at])) : undefined;
+    const outcome = same ?? outcomes[at];
+    found.set(outcome, [...(found.get(outcome) ?? []), port]);
+  }
+  return [...found].map(([outcome, ports]) => ({ outcome: readOutcome(outcome, kind), ports })).sort((a, b) => b.ports.length - a.ports.length);
 }
 
 /**
@@ -14,7 +18,7 @@ function answersTo(byPort, at) {
  */
 export function compare(lines, byPort, known) {
   return lines.flatMap((line, at) => {
-    const answers = answersTo(byPort, at);
+    const answers = answersTo(byPort, at, line.slice(0, line.indexOf(' ')));
     if (answers.length === 1 && !answers[0].outcome.crash && !answers[0].outcome.wrongHash) return [];
     const input = readInput(line);
     const [{ outcome: most }, ...others] = answers;

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { generate } from './canonical.mjs';
 import { compare, gone, report } from './compare.mjs';
+import * as expressions from './expressions.mjs';
 import { KNOWN } from './known.mjs';
 import * as patterns from './patterns.mjs';
 
@@ -86,8 +88,40 @@ test('an issue that no difference shows is gone', () => {
 });
 
 test('a seed gives the same inputs every time, and another seed gives others', () => {
-  for (const each of [generate, patterns.generate]) {
+  for (const each of [generate, patterns.generate, expressions.generate]) {
     assert.deepEqual(each(7, 20), each(7, 20));
     assert.notDeepEqual(each(7, 20), each(8, 20));
   }
+});
+
+const bits = (value) => {
+  const bytes = Buffer.alloc(8);
+  bytes.writeDoubleBE(value);
+  return `d${bytes.toString('hex')}`;
+};
+const negate = `n x${hex('kanonak.org/transformations/Negate')} 1 x${hex('value')} n x${hex('kanonak.org/transformations/VarRef')} 1 x${hex('varName')} x${hex('n')}`;
+const expression = (kind) => `${kind} 1 x${hex('n')} ${bits(1.5)} 0 ${negate}`;
+const trace = (value) => accepts(`x${hex('kanonak.org/transformations/Negate')} ${value} - - 0`);
+
+test('only a near input lets the last digits differ, and only the last digits', () => {
+  const [exact, last, off] = [-1.5, -1.5000000000000002, -1.50001].map((value) => trace(bits(value)));
+  assert.equal(compared(expression('evaluate'), answers(exact, { go: last }))[0].unexplained, true);
+  assert.deepEqual(compared(expression('near'), answers(exact, { go: last })), []);
+  for (const odd of [off, trace('nan'), trace(bits(Infinity)), trace(`x${hex('-1.5')}`), '!', '?panic']) {
+    assert.equal(compared(expression('near'), answers(exact, { go: odd }))[0].unexplained, true, odd);
+  }
+});
+
+test("a report shows an expression, its bindings and each port's trace as a person reads them", () => {
+  const said = report(compared(expression('evaluate'), answers(trace(bits(-0)), { java: trace(bits(0)) })));
+  for (const part of ['Negate(value: VarRef(varName: "n"))', 'where n = 1.5', 'java: Negate = 0', 'swift: Negate = -0']) assert.ok(said.includes(part), said);
+});
+
+test('random expressions are mostly ones every port accepts, and reach every operator the library has', async () => {
+  const { evaluates } = await import('../kanonak-expression/typescript/dist/index.js');
+  const lines = expressions.generate(105, 3000).join(' ');
+  const written = JSON.parse(readFileSync(new URL('../kanonak-expression/vectors/expression-surface-vectors.json', import.meta.url), 'utf8'));
+  const operators = written.evaluates.filter(({ expected }) => expected).map(({ type }) => type);
+  assert.ok(operators.length > 40 && operators.every(evaluates));
+  assert.deepEqual(operators.filter((type) => !lines.includes(` x${hex(type)} `)), []);
 });

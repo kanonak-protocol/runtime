@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import * as canonical from './canonical.mjs';
 import { compare, gone, report } from './compare.mjs';
+import * as expressions from './expressions.mjs';
 import { KNOWN } from './known.mjs';
 import * as patterns from './patterns.mjs';
 import { PORTS } from './ports.mjs';
@@ -60,7 +61,7 @@ async function outcomes(name, inputs, count) {
 
 console.log(`seed ${seed}, ${options.count} inputs of each kind, ports ${names.join(', ')}`);
 mkdirSync(OUT, { recursive: true });
-const inputs = [canonical, patterns].flatMap(({ generate }) => generate(seed, Number(options.count)));
+const inputs = [canonical, patterns, expressions].flatMap(({ generate }) => generate(seed, Number(options.count)));
 const file = join(OUT, 'inputs.txt');
 writeFileSync(file, inputs.join('\n') + '\n');
 
