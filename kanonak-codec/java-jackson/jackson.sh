@@ -4,7 +4,7 @@ set -eu
 mkdir -p "$1"
 while read -r jar digest; do
   file="$1/${jar##*/}"
-  [ -f "$file" ] || curl -sSfL --retry 3 -o "$file" "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/$jar"
+  [ -f "$file" ] || curl -sSfL --retry 7 -o "$file" "https://repo1.maven.org/maven2/com/fasterxml/jackson/core/$jar"
   echo "$digest  $file" | sha256sum -c --quiet -
 done <<JARS
 jackson-core/2.22.4/jackson-core-2.22.4.jar 2d30c375cddea9657a1e1ef97547a2694b663b355facb4de53a097782b312d1a
