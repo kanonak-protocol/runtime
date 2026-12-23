@@ -246,6 +246,11 @@
       "expectError": true
     },
     {
+      "id": "mark-after-version-digit",
+      "input": "example.org/pkg@1\u0301.0.0/Name",
+      "expectError": true
+    },
+    {
       "id": "largest-number-every-language-reads",
       "input": "example.org/pkg@2147483647.0.2147483647/Name",
       "expected": {
@@ -453,6 +458,11 @@
     {
       "id": "mark-after-at",
       "input": "example.org/pkg@\u03011.0.0",
+      "expectError": true
+    },
+    {
+      "id": "mark-after-version-digit",
+      "input": "example.org/pkg@1.0.0\u0301",
       "expectError": true
     },
     {
