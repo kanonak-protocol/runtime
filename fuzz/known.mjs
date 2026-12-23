@@ -5,8 +5,10 @@
  */
 const ODD_SPACE = /(?![\t\n\r ])[\p{Z}\p{Cc}\u200b\ufeff]/u;
 const TEXT_CARRIERS = ['string', 'anyURI', 'langString'];
-const FINAL_CONSONANT = /[\u11a8-\u11c2]/;
 
+/** The characters of a text once decomposed, in any order, each by its low 16 bits. */
+const lowBits = (text) =>
+  [...text.normalize('NFD')].flatMap((c) => [...String.fromCharCode(c.codePointAt(0) & 0xffff).normalize('NFD')]).sort().join('');
 const sameOnceComposed = (answer, most) =>
   answer.text !== undefined && most.text !== undefined && answer.text.normalize('NFC') === most.text.normalize('NFC');
 
@@ -18,20 +20,13 @@ export const KNOWN = [
       Boolean(answer.refused) !== Boolean(most.refused) && !answer.crash,
   },
   {
-    issue: 108,
-    explains: ({ port, input, answer }) =>
-      port === 'python' && ['float', 'form'].includes(input.kind) && answer.crash === 'OverflowError',
-  },
-  {
-    issue: 109,
-    explains: ({ port, input, answer, most }) => port === 'swift' && FINAL_CONSONANT.test(input.text) && sameOnceComposed(answer, most),
-  },
-  {
-    issue: 110,
-    explains: ({ port, input, answer }) => port === 'csharp' && input.text.includes('\ufffe') && answer.crash === 'ArgumentException',
-  },
-  {
     issue: 111,
     explains: ({ input, answer, most }) => /\p{M}/u.test(input.text) && sameOnceComposed(answer, most),
+  },
+  {
+    issue: 115,
+    explains: ({ port, input, answer, most }) =>
+      port === 'go' && /[\u{10000}-\u{10ffff}]\p{M}/u.test(input.text) && answer.text !== undefined && most.text !== undefined &&
+      lowBits(answer.text) === lowBits(most.text),
   },
 ];

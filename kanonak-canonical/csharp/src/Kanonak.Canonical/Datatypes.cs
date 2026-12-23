@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -124,9 +125,14 @@ namespace Kanonak.Canonical
 
         // -- String carriers — NFC, no whitespace collapse. ---------------------
 
-        public static string CanonicalString(string raw) => raw.Normalize(NormalizationForm.FormC);
+        public static string CanonicalString(string raw) => Nfc(raw);
 
-        public static string CanonicalAnyUri(string raw) => raw.Normalize(NormalizationForm.FormC);
+        public static string CanonicalAnyUri(string raw) => Nfc(raw);
+
+        /// <summary>Unicode NFC. .NET refuses a text holding the noncharacter U+FFFE, which NFC keeps and composes
+        /// nothing across, so the text on each side of one is normalized by itself (runtime#110).</summary>
+        private static string Nfc(string text) =>
+            string.Join("\uFFFE", text.Split('\uFFFE').Select(part => part.Normalize(NormalizationForm.FormC)));
 
         /// <summary>BCP 47 canonical case by subtag position.</summary>
         public static string CanonicalLanguageTag(string tag)

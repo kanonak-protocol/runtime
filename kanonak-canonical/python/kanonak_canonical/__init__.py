@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64 as _base64
 import hashlib
+import math
 import re
 import struct
 import unicodedata
@@ -354,7 +355,10 @@ def canonical_decimal(raw: str) -> str:
 
 
 def _to_float32(x: float) -> float:
-    return struct.unpack("<f", struct.pack("<f", x))[0]
+    try:
+        return struct.unpack("<f", struct.pack("<f", x))[0]
+    except OverflowError:  # it rounds past the largest float, which is an infinity in every other port
+        return math.copysign(math.inf, x)
 
 
 def _ecmascript_double_token(d: float) -> str:

@@ -200,3 +200,48 @@ private func decodeValue(_ v: [String: Any]) -> Value {
     }
     fatalError("decode: unknown value shape \(v)")
 }
+
+final class LongTextTests: XCTestCase {
+    private let texts: [(name: String, text: (Int) -> String, expected: (Int) -> String)] = [
+        (
+            "composed Hangul and an accented letter",
+            { String(repeating: "\u{E9}\u{AC01}", count: $0 / 2) },
+            { String(repeating: "\u{E9}\u{AC01}", count: $0 / 2) }
+        ),
+        (
+            "Hangul letters and an accent",
+            { String(repeating: "e\u{301}\u{1100}\u{1161}\u{11A8}", count: $0 / 5) },
+            { String(repeating: "\u{E9}\u{AC01}", count: $0 / 5) }
+        ),
+        (
+            "one run of marks, out of order",
+            { "a" + String(repeating: "\u{301}", count: $0 / 2) + String(repeating: "\u{323}", count: $0 / 2) },
+            { "\u{1EA1}" + String(repeating: "\u{323}", count: $0 / 2 - 1) + String(repeating: "\u{301}", count: $0 / 2) }
+        ),
+    ]
+
+    func testALongTextComposesAsAShortOneDoes() {
+        for (name, text, expected) in texts {
+            for length in [250, 1_000, 100_000] {
+                let same = Array(canonicalString(text(length)).unicodeScalars) == Array(expected(length).unicodeScalars)
+                XCTAssertTrue(same, "\(name), \(length) scalars")
+            }
+        }
+    }
+
+    /// Eight times the text takes about 8 times as long, and with Foundation's decomposition of the whole at once, far more.
+    func testTheTimeGrowsWithTheLengthOfTheText() {
+        func seconds(_ text: String) -> Double {
+            (0..<3).map { _ in
+                let start = DispatchTime.now().uptimeNanoseconds
+                _ = canonicalString(text)
+                return Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
+            }.min()!
+        }
+        for (name, text, _) in texts {
+            let (short, long) = (seconds(text(100_000)), seconds(text(800_000)))
+            print("\(name): \(short) s, then \(long) s")
+            XCTAssertLessThan(long, short * 20, "\(name): \(short) s for 100,000 scalars, and \(long) s for 800,000")
+        }
+    }
+}

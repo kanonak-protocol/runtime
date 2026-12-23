@@ -185,8 +185,92 @@ public func canonicalBoolean(_ raw: String) throws -> String {
     }
 }
 
+private let compositions: [UInt64: Unicode.Scalar] = {
+    var table: [UInt64: Unicode.Scalar] = [:]
+    for at in stride(from: 0, to: canonicalCompositions.count, by: 3) {
+        table[UInt64(canonicalCompositions[at]) << 32 | UInt64(canonicalCompositions[at + 1])] =
+            Unicode.Scalar(canonicalCompositions[at + 2])
+    }
+    return table
+}()
+
+private func composition(_ first: Unicode.Scalar, _ second: Unicode.Scalar) -> Unicode.Scalar? {
+    let (a, b) = (first.value, second.value)
+    if (0x1100...0x1112).contains(a), (0x1161...0x1175).contains(b) {
+        return Unicode.Scalar(0xAC00 + ((a - 0x1100) * 21 + (b - 0x1161)) * 28)
+    }
+    if (0xAC00...0xD7A3).contains(a), (a - 0xAC00) % 28 == 0, (0x11A8...0x11C2).contains(b) {
+        return Unicode.Scalar(a + (b - 0x11A7))
+    }
+    return compositions[UInt64(a) << 32 | UInt64(b)]
+}
+
+/// Each scalar's canonical decomposition, in turn. Foundation's takes seconds on a long text that isn't ASCII, and a
+/// fraction of one in pieces, which change nothing since each scalar decomposes by itself.
+private func decomposed(_ raw: String) -> [Unicode.Scalar] {
+    var out: [Unicode.Scalar] = []
+    let scalars = raw.unicodeScalars
+    var from = scalars.startIndex
+    while from < scalars.endIndex {
+        let to = scalars.index(from, offsetBy: 256, limitedBy: scalars.endIndex) ?? scalars.endIndex
+        out.append(contentsOf: String(scalars[from..<to]).decomposedStringWithCanonicalMapping.unicodeScalars)
+        from = to
+    }
+    return out
+}
+
+private typealias Classed = (scalar: Unicode.Scalar, combiningClass: UInt8)
+
+/// Each run of combining marks in canonical order: by class, and as they came within one.
+private func canonicallyOrdered(_ decomposed: [Unicode.Scalar]) -> [Classed] {
+    var ordered: [Classed] = []
+    ordered.reserveCapacity(decomposed.count)
+    var run: [Classed] = []
+    func endRun() {
+        if run.count > 1 {
+            let byClass = run.enumerated().sorted {
+                ($0.element.combiningClass, $0.offset) < ($1.element.combiningClass, $1.offset)
+            }
+            ordered.append(contentsOf: byClass.map(\.element))
+        } else {
+            ordered.append(contentsOf: run)
+        }
+        run.removeAll(keepingCapacity: true)
+    }
+    for scalar in decomposed {
+        let combiningClass = scalar.properties.canonicalCombiningClass.rawValue
+        if combiningClass > 0 {
+            run.append((scalar, combiningClass))
+        } else {
+            endRun()
+            ordered.append((scalar, 0))
+        }
+    }
+    endRun()
+    return ordered
+}
+
+/// Unicode NFC, by its canonical composition algorithm over Foundation's decomposition. Foundation's own composition is
+/// wrong on Linux: it leaves some Hangul uncomposed, and reads a character above U+FFFF by its low 16 bits, so U+10061
+/// and an acute accent became U+00E1 (runtime#109).
 public func canonicalString(_ raw: String) -> String {
-    raw.precomposedStringWithCanonicalMapping
+    var composed: [Unicode.Scalar] = []
+    var starter: Int?
+    var previousClass: UInt8 = 0
+    for (scalar, combiningClass) in canonicallyOrdered(decomposed(raw)) {
+        if let at = starter, previousClass == 0 || previousClass < combiningClass,
+            let one = composition(composed[at], scalar)
+        {
+            composed[at] = one
+            continue
+        }
+        if combiningClass == 0 { starter = composed.count }
+        previousClass = combiningClass
+        composed.append(scalar)
+    }
+    var text = String.UnicodeScalarView()
+    text.append(contentsOf: composed)
+    return String(text)
 }
 
 public func canonicalLanguageTag(_ tag: String) throws -> String {

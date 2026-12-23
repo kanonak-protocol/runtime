@@ -93,6 +93,14 @@
     { "id": "float-rejects-arabic-indic-digit", "carrier": "float", "input": "١", "expectError": true },
     { "id": "date-rejects-arabic-indic-digit", "carrier": "date", "input": "٢٠٢٦-10-27", "expectError": true },
     { "id": "dateTime-rejects-arabic-indic-digit", "carrier": "dateTime", "input": "2026-10-27T0١:00:00Z", "expectError": true },
-    { "id": "time-rejects-arabic-indic-digit", "carrier": "time", "input": "1٢:00:00", "expectError": true }
+    { "id": "time-rejects-arabic-indic-digit", "carrier": "time", "input": "1٢:00:00", "expectError": true },
+    { "id": "string-hangul-syllable-then-final", "carrier": "string", "input": "\uac00\u11a8", "expected": "\uac01" },
+    { "id": "string-hangul-letters", "carrier": "string", "input": "\u1100\u1161\u11a8", "expected": "\uac01" },
+    { "id": "string-hangul-syllable-then-after-the-finals", "carrier": "string", "input": "\uac00\u11c3", "expected": "\uac00\u11c3" },
+    { "id": "string-hangul-letters-then-after-the-finals", "carrier": "string", "input": "\u1100\u1161\u11c3", "expected": "\uac00\u11c3" },
+    { "id": "string-hangul-letters-then-before-the-finals", "carrier": "string", "input": "\u1100\u1161\u11a7", "expected": "\uac00\u11a7" },
+    { "id": "string-mark-that-splits-goes-before-another", "carrier": "string", "input": "a\u0305\u0f73", "expected": "a\u0f71\u0f72\u0305" },
+    { "id": "string-noncharacter-fffe-kept", "carrier": "string", "input": "\ufffe", "expected": "\ufffe" },
+    { "id": "string-composes-on-each-side-of-fffe", "carrier": "string", "input": "e\u0301\ufffee\u0301", "expected": "\u00e9\ufffe\u00e9" }
   ]
 }

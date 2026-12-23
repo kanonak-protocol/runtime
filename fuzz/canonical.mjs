@@ -24,6 +24,12 @@ const DECIMAL_DIGITS = inCategory('Nd');
 const SPACES = [...inCategory('Z'), '\t', '\n', '\r', '\v', '\f', '\u0085', '\ufeff'];
 const MARKS = inCategory('M');
 
+/** Every character NFC composes from two others, as those two; and every mark that decomposes into several. */
+const COMPOSED = Array.from({ length: 0x3100 }, (_, point) => String.fromCodePoint(point))
+  .map((c) => [...c.normalize('NFD')])
+  .filter((parts) => parts.length > 1 && parts.join('').normalize('NFC').length === 1);
+const SPLITTING_MARKS = MARKS.filter((c) => [...c.normalize('NFD')].length > 1);
+
 class Canonical {
   constructor(seed) {
     this.random = new Random(seed);
@@ -109,8 +115,21 @@ class Canonical {
     ])();
   }
 
+  /** Characters that compose, or nearly do: another plane's in place of the first, or a mark between them. */
+  composing() {
+    const r = this.random;
+    if (r.chance(0.2)) {
+      const syllable = String.fromCodePoint(0xac00 + 28 * r.int(0, 398));
+      return r.pick([syllable, syllable.normalize('NFD')]) + String.fromCodePoint(r.int(0x11a7, 0x11c3));
+    }
+    const [first, ...marks] = r.pick(COMPOSED);
+    const between = r.chance(0.3) ? r.pick([...SPLITTING_MARKS, r.pick(MARKS)]) : '';
+    const start = r.chance(0.3) ? String.fromCodePoint(first.codePointAt(0) + 0x10000 * r.int(1, 16)) : first;
+    return start + between + marks.join('');
+  }
+
   text(low = 0, high = 8) {
-    return this.random.many(low, high, () => this.character()).join('');
+    return this.random.many(low, high, () => (this.random.chance(0.15) ? this.composing() : this.character())).join('');
   }
 
   hexBinary() {
