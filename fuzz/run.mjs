@@ -8,6 +8,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import * as bindings from './bindings.mjs';
 import * as canonical from './canonical.mjs';
 import * as codec from './codec.mjs';
 import { compare, gone, report } from './compare.mjs';
@@ -15,6 +16,7 @@ import * as expressions from './expressions.mjs';
 import * as host from './host.mjs';
 import { KNOWN } from './known.mjs';
 import * as patterns from './patterns.mjs';
+import * as wire from './wire.mjs';
 import { PORTS } from './ports.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -69,7 +71,7 @@ async function outcomes(name, inputs, count) {
 console.log(`seed ${seed}, ${options.count} inputs of each kind, ports ${names.join(', ')}`);
 mkdirSync(OUT, { recursive: true });
 writeFileSync(SCHEMA, JSON.stringify(codec.SCHEMA));
-const inputs = [canonical, codec, patterns, expressions, host].flatMap(({ generate }) => generate(seed, Number(options.count)));
+const inputs = [canonical, codec, bindings, patterns, expressions, host, wire].flatMap(({ generate }) => generate(seed, Number(options.count)));
 const file = join(OUT, 'inputs.txt');
 writeFileSync(file, inputs.join('\n') + '\n');
 

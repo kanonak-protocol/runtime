@@ -106,8 +106,14 @@ dependencies = [
  "kanonak-canonical",
  "kanonak-codec",
  "kanonak-expression",
+ "kanonak-wire",
+ "serde",
  "serde_json",
 ]
+
+[[package]]
+name = "kanonak-wire"
+version = "1.0.1"
 
 [[package]]
 name = "libc"

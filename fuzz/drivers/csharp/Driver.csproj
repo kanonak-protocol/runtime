@@ -12,6 +12,7 @@
     <ProjectReference Include="..\..\..\kanonak-canonical\csharp\src\Kanonak.Canonical\Kanonak.Canonical.csproj" />
     <ProjectReference Include="..\..\..\kanonak-codec\csharp\src\Kanonak.Codec\Kanonak.Codec.csproj" />
     <ProjectReference Include="..\..\..\kanonak-expression\csharp\src\Kanonak.Expression\Kanonak.Expression.csproj" />
+    <ProjectReference Include="..\..\..\kanonak-wire\csharp\src\Kanonak.Wire\Kanonak.Wire.csproj" />
   </ItemGroup>
 
 </Project>

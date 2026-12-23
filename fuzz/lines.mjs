@@ -8,6 +8,7 @@ export function readInput(line) {
   const [what, ...tokens] = line.split(' ');
   return {
     kind: what === 'lexical' ? tokens[0] : what,
+    field: what === 'bind' ? tokens[0] : undefined,
     text: tokens.filter(isText).map(decoded).join('\n'),
     json: isNode(what) ? new Terms(tokens.slice(what === 'package' || what === 'is' ? 1 : 0)).json() : undefined,
     shown: shownInput(what, tokens),
@@ -18,6 +19,7 @@ function shownInput(what, tokens) {
   if (isNode(what)) return shownNode(what, new Terms(tokens));
   if (isTree(what)) return `${what} ${shownExpression(new Terms(tokens))}`;
   if (what === 'concat') return `concat ${shownParts(new Terms(tokens))}`;
+  if (isBytes(what)) return [what, ...tokens.map(shownStep)].join(' ');
   return [what, ...tokens.map((token) => (isText(token) ? visible(decoded(token)) : token))].join(' ');
 }
 
@@ -25,10 +27,15 @@ function shownAnswer(kind, text) {
   if (isTree(kind)) return shownTrace(new Terms(text.split(' ')));
   if (isWire(kind)) return shownWire(new Terms(text.split(' ')));
   if (kind === 'concat') return new Terms(text.split(' ')).term();
+  if (isBytes(kind)) return text.split(' ').map(shownStep).join(' ');
   return visible(text);
 }
 
 const isNode = (kind) => ['package', 'write', 'read', 'is'].includes(kind);
+
+/** `wire`'s reads and writes, each a step with its own answer. */
+const isBytes = (kind) => kind === 'wire-read' || kind === 'wire-write';
+const shownStep = (step) => step.replace(/(^|:)(x([0-9a-f]{2})*)$/, (_, before, token) => before + visible(decoded(token)));
 
 export const isTree = (kind) => kind === 'evaluate' || kind === 'near';
 
@@ -101,8 +108,11 @@ class Terms {
   }
 }
 
-/** `write` gives one JSON value, and `read` gives the extras' names, the node written again, and its canonical form. */
-const isWire = (kind) => kind === 'write' || kind === 'read';
+/**
+ * `write` gives one JSON value, `read` the extras' names, the node written again and its canonical form, and `bind` a
+ * field's value as its canonical text and the JSON it's written as.
+ */
+const isWire = (kind) => ['write', 'read', 'bind'].includes(kind);
 
 /** A JSON number's value, however it's written: `5`, `5.0` and `5e0` are one number, and so are `0` and `-0`. */
 function numberValue(token) {

@@ -2,6 +2,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { canonicalForm, canonicalHash } from '../../../kanonak-canonical/typescript/dist/CanonicalForm.js';
 import { canonicalScalarLexical } from '../../../kanonak-canonical/typescript/dist/Datatypes.js';
 import { deserialize, enumMember, packageCanonicalForm, packageContentHash, serialize, typeMatches } from '../../../kanonak-codec/typescript/dist/index.js';
+import { bound } from './bindings.mjs';
+import { wired } from './wire.mjs';
 import { align, compileMatches, concat, evaluate, explain, ExpressionError, normalize } from '../../../kanonak-expression/typescript/dist/index.js';
 
 const text = (token) => Buffer.from(token.slice(1), 'hex').toString('utf8');
@@ -155,10 +157,12 @@ function result(line) {
   const reader = new Reader(line.split(' '));
   const what = reader.token();
   if (what === 'lexical') return encode(canonicalScalarLexical(reader.token(), text(reader.token())));
+  if (what.startsWith('wire-')) return encode(wired(what, line.split(' ').slice(1)));
   if (what === 'matches') {
     const test = compileMatches(text(reader.token()));
     return encode(reader.many(() => (test(text(reader.token())) ? '1' : '0')).join(''));
   }
+  if (what === 'bind') return bound(reader.token(), text(reader.token()), (parts) => encode(parts.map(wire).join(' ')));
   if (what in codec) return codec[what](reader);
   if (what === 'evaluate' || what === 'near') return evaluated(reader);
   if (what === 'concat') return encode(written(concat(reader.many(() => ({ type: text(reader.token()), value: reader.term() })))));

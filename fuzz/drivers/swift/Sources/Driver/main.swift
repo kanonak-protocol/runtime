@@ -161,6 +161,9 @@ func coded(_ what: Substring, _ reader: inout Reader) throws -> String? {
     case "is":
         let classUri = reader.string()
         return encode(try typeMatches(reader.node(), classUri: classUri, schema: schema) ? "1" : "0")
+    case "bind":
+        let field = String(reader.token())
+        return try bound(field, reader.string())
     case "member":
         guard let found = enumMember(reader.string(), schema: schema) else { return encode("-") }
         return encode(try wire([found.enumType, found.uri, found.member.label ?? NSNull()] as [Any]))
@@ -208,6 +211,7 @@ func evaluated(_ reader: inout Reader) throws -> String {
 func result(_ line: Substring) throws -> String {
     var reader = Reader(tokens: line.split(separator: " ")[...])
     let what = reader.token()
+    if what.hasPrefix("wire-") { return encode(try wired(what, reader.tokens)) }
     if what == "matches" {
         let test = try compileMatches(text(reader.token()))
         return encode(reader.many { test(text($0.token())) ? "1" : "0" }.joined())

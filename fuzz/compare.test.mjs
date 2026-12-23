@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import * as bindings from './bindings.mjs';
 import { generate } from './canonical.mjs';
 import * as codec from './codec.mjs';
 import { compare, gone, report } from './compare.mjs';
@@ -9,6 +10,7 @@ import * as expressions from './expressions.mjs';
 import * as host from './host.mjs';
 import { KNOWN } from './known.mjs';
 import * as patterns from './patterns.mjs';
+import * as wire from './wire.mjs';
 
 const hex = (text) => Buffer.from(text, 'utf8').toString('hex');
 const hashed = (text, of = text) => `${accepts(text)} sha256:${createHash('sha256').update(of, 'utf8').digest('hex')}`;
@@ -47,11 +49,15 @@ const PART = { $type: 'example.com/shop@1.2.0/Part' };
 const packaged = (fields) => `package - ${json([{ ...PART, ...fields }])}`;
 const write = (fields) => `write ${json({ ...PART, ...fields })}`;
 const wrote = (fields) => accepts(json({ ...PART, ...fields }));
+const bind = (field, text) => `bind ${field} x${hex(text)}`;
+const held = (canonical, written) => accepts(`${json(canonical)} ${json(written)}`);
 
 test('each known difference is explained by its own issue', () => {
   const cases = [
     [111, lexical('string', '\u06e1\u089a'), answers(accepts('\u089a\u06e1'), { java: accepts('\u06e1\u089a') })],
     [111, `read ${json({ ...PART, label: '\u06e1\u089a' })}`, answers(accepts(json(['\u089a\u06e1'])), { java: accepts(json(['\u06e1\u089a'])) })],
+    [147, bind('int', '4e3'), answers(held('4000', 4000), { rust: '!', go: '!' })],
+    [147, bind('short', '-0'), answers(held('0', 0), { rust: '!' })],
   ];
   assert.deepEqual([...new Set(cases.map(([issue]) => issue))], KNOWN.map((k) => k.issue), 'every known issue has a case here');
   for (const [issue, line, byPort] of cases) {
@@ -72,6 +78,11 @@ test('a known issue explains only its own port and its own difference', () => {
     [lexical('string', 'a'), answers(accepts('a'), { swift: accepts('b') })],
     [lexical('string', 'a'), answers(accepts('a'), { csharp: '?ArgumentException' })],
     [normalize('to-upper', '\u03b9\u0308\u0301'), answers(accepts('\u0399\u0308\u0301'), { swift: accepts('\u03aa\u0301') })],
+    [bind('int', '4e3'), answers(held('4000', 4000), { rust: held('4001', 4001) })],
+    [bind('int', '4e3'), answers(held('4000', 4000), { java: '!' })],
+    [bind('long', '4e3'), answers(held('4000', '4000'), { go: '!' })],
+    [bind('int', '"4"'), answers(held('4', 4), { go: '!' })],
+    [bind('int', '5'), answers(held('5', 5), { go: '!' })],
     [packaged({ label: 'a', size: 5, count: [], $types: [PART.$type, null] }), answers(hashed('a'), { typescript: hashed('b') })],
   ];
   for (const [line, byPort] of cases) assert.equal(compared(line, byPort)[0].unexplained, true, line);
@@ -101,12 +112,12 @@ test('one explained port never hides another that is not', () => {
 
 test('an issue that no difference shows is gone', () => {
   const shown = compared(lexical('string', unordered), answers(accepts(ordered), { java: accepts(unordered) }));
-  assert.deepEqual(gone(shown, KNOWN), []);
+  assert.deepEqual(gone(shown, KNOWN), [147]);
   assert.deepEqual(gone([], KNOWN), KNOWN.map((k) => k.issue));
 });
 
 test('a seed gives the same inputs every time, and another seed gives others', () => {
-  for (const each of [generate, codec.generate, patterns.generate, expressions.generate, host.generate]) {
+  for (const each of [generate, codec.generate, bindings.generate, patterns.generate, expressions.generate, host.generate, wire.generate]) {
     assert.deepEqual(each(7, 20), each(7, 20));
     assert.notDeepEqual(each(7, 20), each(8, 20));
   }
@@ -175,4 +186,33 @@ test('random calls of a host reach each kind of normalize, both sigmas, and a co
   for (const sigma of ['\u03c2', '\u03c3']) assert.ok(lowered.filter((text) => text.includes(sigma)).length > 100, sigma);
   const absent = ` x${hex('kanonak.org/transformations/UriName')} l 0`;
   assert.ok(lines.some((line) => line.startsWith('concat ') && line.includes(absent)));
+});
+
+test('random typed fields reach every field as text, with a fraction and with an exponent, and every text that is no number', () => {
+  const lines = bindings.generate(105, 3000).map((line) => line.split(' '));
+  for (const field of bindings.FIELDS) {
+    const texts = lines.filter(([, name]) => name === field).map(([, , text]) => Buffer.from(text.slice(1), 'hex').toString('utf8'));
+    for (const form of [/"-?\d+"/, /\d\.\d/, /\d[eE]/]) assert.ok(texts.some((text) => form.test(text)), `${field} ${form}`);
+  }
+  const every = lines.map(([, , text]) => Buffer.from(text.slice(1), 'hex').toString('utf8').trim());
+  assert.deepEqual(bindings.OTHERS.filter((other) => !every.some((text) => text.includes(other))), []);
+});
+
+test("a report shows a typed field's canonical text and what it is written as", () => {
+  const said = report(compared(bind('amount', '{"value":"1.50"}'), answers(held({ value: '1.5' }, { value: '1.5' }), { go: '!' })));
+  for (const part of ['bind amount "{\\"value\\":\\"1.50\\"}"', 'java, csharp, swift: {value: "1.5"} | {value: "1.5"}', 'go: refused']) assert.ok(said.includes(part), said);
+});
+
+test("a report shows a wire script's steps and each port's answers as a person reads them", () => {
+  const line = `wire-read befbbbf05 utf8:3 u16`;
+  const said = report(compared(line, answers(accepts('xefbbbf !Truncated@3'), { typescript: accepts('x !Truncated@3') })));
+  for (const part of [line, 'typescript: "" !Truncated@3', 'swift: "\\u{feff}" !Truncated@3']) assert.ok(said.includes(part), said);
+  assert.ok(report(compared(`wire-write uuid:x${hex('a-b')}`, answers(accepts('!InvalidUuid@- b'), { go: accepts('. b00') }))).includes('wire-write uuid:"a-b"'));
+});
+
+test('random scripts reach every read and write, and a length on each side of the longest that can be written', () => {
+  const steps = new Set(wire.generate(105, 3000).flatMap((line) => line.split(' ').map((step, at) => (at === 0 ? step : step.split(':')[0]))));
+  assert.deepEqual([...wire.READS, ...wire.WRITES].filter((name) => !steps.has(name)), []);
+  const zeros = wire.generate(105, 3000).join(' ').match(/zeros:\d+/g).map((step) => Number(step.slice(6)));
+  assert.ok(zeros.some((n) => n > 65535) && zeros.some((n) => n <= 65535), String(zeros));
 });

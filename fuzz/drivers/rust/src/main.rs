@@ -1,3 +1,6 @@
+mod bindings;
+mod wire_kernel;
+
 use kanonak_canonical::{
     canonical_form, canonical_hash, canonical_scalar_lexical, carrier_of, CanonError, Carrier, Package, Statement,
     Subject, Value,
@@ -180,6 +183,10 @@ fn coded(what: &str, reader: &mut Reader, schema: &Json) -> Option<Result<String
                 .map(|matches| encode(if matches { "1" } else { "0" }))
                 .map_err(Refused::from)
         }
+        "bind" => {
+            let field = reader.token().to_owned();
+            bindings::bound(&field, &reader.text()).ok_or(Refused)
+        }
         "member" => Ok(encode(&match enum_member(schema, &reader.text()) {
             Some(found) => wire(&json!([found.enum_type, found.uri, found.member["label"]])),
             None => "-".to_owned(),
@@ -299,6 +306,7 @@ fn result(line: &str, schema: &Json) -> Result<String, Refused> {
             let carrier = Carrier::from_tag(reader.token()).unwrap();
             return Ok(encode(&canonical_scalar_lexical(carrier, &text(reader.token()))?));
         }
+        "wire-read" | "wire-write" => return Ok(encode(&wire_kernel::wired(&what, reader.tokens))),
         "matches" => {
             let pattern = MatchesPattern::new(&text(reader.token()))?;
             let answers = reader.many(|r| if pattern.is_match(&text(r.token())) { "1" } else { "0" });
