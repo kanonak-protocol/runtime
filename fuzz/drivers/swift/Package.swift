@@ -8,7 +8,10 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "Driver",
-            dependencies: [.product(name: "KanonakCanonical", package: "kanonak-runtime")]
+            dependencies: [
+                .product(name: "KanonakCanonical", package: "kanonak-runtime"),
+                .product(name: "KanonakExpression", package: "kanonak-runtime"),
+            ]
         ),
     ]
 )

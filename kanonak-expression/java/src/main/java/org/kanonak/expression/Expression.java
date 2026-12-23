@@ -17,7 +17,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
-import java.util.regex.PatternSyntaxException;
 
 /**
  * Kanonak expression runtime (expressionRuntimeVersion "2") — a small, deterministic
@@ -47,13 +46,9 @@ import java.util.regex.PatternSyntaxException;
  * the kernel (innermost binder wins). Recursion re-entered from inside resolve carries no
  * frames.
  *
- * <p>MATCHES: the pinned RE2-compatible XSD-regex subset. Java's Pattern counts code points
- * for quantifiers and {@code .} natively; the dialect translations THIS engine owes:
- * {@code \v} (a vertical-whitespace CLASS here) becomes {@code \x0B}; non-dotAll {@code .}
- * (which natively excludes more line terminators than the pinned {@code [^\n]}) translates
- * to {@code [^\n]}; case folding adds {@code UNICODE_CASE} (the pin is Unicode simple
- * folding; Java's default is ASCII). {@code \b}/{@code \d}/{@code \w}/{@code \s} are ASCII
- * natively, and the shorthand expansions apply uniformly anyway.
+ * <p>MATCHES: the pinned RE2-compatible XSD-regex subset, which this port compiles itself, by the
+ * same steps as every other, so a pattern means the same in each. The README's Matches section says
+ * what it holds.
  *
  * <p>A change to any primitive, value rule, or dispatch entry requires a NEW
  * EXPRESSION_RUNTIME_VERSION, never an edit in place.
@@ -322,214 +317,23 @@ public final class Expression {
 
     // -- Matches: the pinned RE2-compatible XSD-regex subset ------------------
 
-    private static final Pattern FLAG_PREFIX = Pattern.compile("^\\(\\?([ims]+)\\)");
-    private static final Pattern QUANTIFIER = Pattern.compile("^\\{\\d+(,\\d*)?\\}");
-    private static final String ALLOWED_ESCAPES = "dDwWsSbBnrtfv.*+?()[]{}|^$\\/";
-
     /**
-     * Validate a {@code Matches} pattern against the pinned subset — the intersection of RE2 and
-     * the host regex engines, chosen so every port compiles the same pattern to the same language.
-     * RE2 is both the restrictive common denominator and ReDoS-safe (no catastrophic
-     * backtracking), which is a REQUIREMENT for a predicate that may gate on adversarial input.
-     * Out-of-subset constructs are a LOUD {@link ExpressionError}, the same discipline as
-     * Round/Modulo; WIDENING the subset later (an error becoming a defined result) is additive
-     * within v2.
+     * Validate a {@code Matches} pattern against the pinned subset, by compiling it as {@link
+     * #matches} and the {@code tx.Matches} fold do, so the three never disagree. Every port accepts
+     * the same patterns and reads each the same way; the README's Matches section says which. A
+     * pattern outside it is an {@link ExpressionError}, the same discipline as Round/Modulo;
+     * WIDENING the subset later (an error becoming a defined result) is additive within v2.
      *
-     * <p>COUNTING UNIT — pinned: {@code .} and quantifiers count Unicode CODE POINTS, in every
-     * port. An astral-plane character (a surrogate pair in UTF-16 hosts) is ONE {@code .}, and
-     * {@code .{3}} matches exactly three code points.
-     *
-     * <p>Allowed: literals; {@code .}; anchors {@code ^} {@code $}; alternation {@code |}; groups
-     * {@code (...)}, {@code (?:...)}; a WHOLE-PATTERN flag prefix over {@code i}/{@code m}/{@code s}
-     * ({@code (?i)} at position 0 only, each flag at most once); quantifiers {@code *} {@code +}
-     * {@code ?} {@code {m}} {@code {m,}} {@code {m,n}}; character classes with ranges and
-     * negation; escapes {@code \d \D \w \W \s \S \b \B \n \r \t \f \v \xHH}, escaped syntax
-     * punctuation (the regex metacharacters, both braces, {@code \\} and {@code \/}), and
-     * {@code \-} inside character classes.
-     *
-     * <p>Rejected (divergent or unsafe across engines): lookahead/lookbehind, named groups,
-     * backreferences ({@code \1}…, {@code \k}), MID-pattern flag groups ({@code (?i:…)}), a
-     * REPEATED flag in the prefix ({@code (?ii)}), {@code \p{…}}/{@code \P{…}} unicode property
-     * classes, POSIX classes ({@code [[:alpha:]]}), class intersection ({@code &&}), atomic
-     * groups, conditionals, comments, octal, backslash-u and {@code \x{…}} escapes, escaped space,
-     * {@code \-} outside a class, and a bare unescaped brace that is not a quantifier (literal
-     * braces must be escaped — engines disagree on the lenient reading, so the subset requires
-     * the explicit form).
-     *
-     * <p>Checks the WHOLE pattern, flag prefix included. A thin wrapper over the same parse
-     * {@link #matches} runs, so this checker and the evaluator can never disagree about what is a
-     * valid pattern.
+     * <p>{@code .} and quantifiers count Unicode CODE POINTS, so an astral-plane character is ONE
+     * {@code .}. A pattern has at most 10,000 steps once its counts are written out, and a test
+     * takes time in proportion to its text's length times the pattern's steps.
      *
      * @throws ExpressionError when the pattern is outside the pinned subset
      */
     public static void validateMatchesPattern(String pattern) {
-        parseMatchesPattern(pattern);
+        compileMatches(pattern);
     }
 
-    /** A whole pattern decomposed into its flag prefix and body. */
-    private record MatchesPattern(String flags, String body) {}
-
-    /**
-     * THE definition of a valid {@code Matches} pattern: the single place that
-     * decides what the pinned subset accepts AND how a whole pattern decomposes
-     * into its flag prefix and body. Every diagnostic quotes the WHOLE pattern
-     * the caller passed, never the flag-stripped body.
-     */
-    private static MatchesPattern parseMatchesPattern(String pattern) {
-        // Whole-pattern flag prefix - position 0 only, over i/m/s, EACH AT MOST
-        // ONCE. The repeat rule is the subset's, not the host engine's: the JS
-        // engine rejects (?ii) at compile time while the Go, Python and Rust
-        // engines accept it, so the subset decides rather than the host.
-        String flags = "";
-        String body = pattern;
-        java.util.regex.Matcher prefix = FLAG_PREFIX.matcher(pattern);
-        if (prefix.find()) {
-            flags = prefix.group(1);
-            java.util.Set<Character> seen = new java.util.HashSet<>();
-            for (char f : flags.toCharArray()) {
-                if (!seen.add(f)) throw subsetErr("repeated flag in prefix (?" + flags + ")", pattern);
-            }
-            body = pattern.substring(prefix.end());
-        }
-        boolean inClass = false;
-        int n = body.length();
-        for (int i = 0; i < n; i++) {
-            char c = body.charAt(i);
-            if (c == '\\') {
-                if (i + 1 >= n) throw subsetErr("trailing backslash", pattern);
-                char e = body.charAt(i + 1);
-                if (e == 'x') {
-                    if (i + 2 < n && body.charAt(i + 2) == '{') throw subsetErr("\\x{…} escape", pattern);
-                    if (i + 3 >= n || !isHex(body.charAt(i + 2)) || !isHex(body.charAt(i + 3))) {
-                        throw subsetErr("\\x escape must be \\xHH", pattern);
-                    }
-                    i += 3;
-                    continue;
-                }
-                if (e >= '0' && e <= '9') throw subsetErr("backreference or octal escape \\" + e, pattern);
-                if (e == 'p' || e == 'P') throw subsetErr("unicode property class \\" + e + "{…}", pattern);
-                if (e == 'k') throw subsetErr("named backreference \\k", pattern);
-                if (e == 'u') throw subsetErr("\\u escape", pattern);
-                if (e == '-') {
-                    if (!inClass) throw subsetErr("\\- outside a character class", pattern);
-                    i++;
-                    continue;
-                }
-                if ((e == 'b' || e == 'B' || e == 'D' || e == 'W' || e == 'S') && inClass) {
-                    throw subsetErr("\\" + e + " inside a character class", pattern);
-                }
-                if (ALLOWED_ESCAPES.indexOf(e) < 0) throw subsetErr("escape \\" + e, pattern);
-                i++;
-                continue;
-            }
-            if (inClass) {
-                if (c == ']') inClass = false;
-                else if (c == '&' && i + 1 < n && body.charAt(i + 1) == '&') throw subsetErr("character-class intersection &&", pattern);
-                else if (c == '[' && i + 1 < n && body.charAt(i + 1) == ':') throw subsetErr("POSIX class [[:…:]]", pattern);
-                continue;
-            }
-            if (c == '[') { inClass = true; continue; }
-            if (c == '(' && i + 1 < n && body.charAt(i + 1) == '?') {
-                if (i + 2 >= n || body.charAt(i + 2) != ':') throw subsetErr("group construct (?", pattern);
-                i += 2;
-                continue;
-            }
-            if (c == '{') {
-                // A bare `{` must start a valid quantifier — the SCANNER enforces
-                // this uniformly (a literal brace is written \{).
-                if (!QUANTIFIER.matcher(body.substring(i)).find()) {
-                    throw subsetErr("bare '{' that is not a quantifier (write \\{)", pattern);
-                }
-            }
-        }
-        if (inClass) throw subsetErr("unterminated character class", pattern);
-        return new MatchesPattern(flags, body);
-    }
-
-    private static ExpressionError subsetErr(String what, String pattern) {
-        return err("Matches pattern is outside the pinned regex subset (" + what + "): " + pattern);
-    }
-
-    private static boolean isHex(char c) {
-        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-    }
-
-    // The ASCII word-boundary lookarounds. Java's native \b uses a UNICODE
-    // word definition on some JDKs (temurin-17 matched é as a word char while
-    // JDK 22 did not — the conformance vectors caught the JDK-version
-    // divergence), so \b/\B expand to explicit ASCII-word-class lookarounds,
-    // which are JDK-independent. Host lookaround in a port's COMPILED form is
-    // fine — the subset restriction is on what authors write.
-    private static final String WORD = "[0-9A-Za-z_]";
-    private static final String B_BOUNDARY =
-        "(?:(?<=" + WORD + ")(?!" + WORD + ")|(?<!" + WORD + ")(?=" + WORD + "))";
-    private static final String B_NON_BOUNDARY =
-        "(?:(?<=" + WORD + ")(?=" + WORD + ")|(?<!" + WORD + ")(?!" + WORD + "))";
-
-    /** The pinned ASCII expansions, plus THIS engine's owed translations:
-     * {@code \v} → {@code \x0B} (Java's \v is a class), non-dotAll {@code .} →
-     * {@code [^\n]} (Java's . excludes more line terminators than the pin), and
-     * {@code \b}/{@code \B} → the ASCII-boundary lookarounds above. */
-    private static String expandShorthandClasses(String body, boolean dotAll, boolean multiline) {
-        StringBuilder out = new StringBuilder(body.length() + 16);
-        boolean inClass = false;
-        int n = body.length();
-        for (int i = 0; i < n; i++) {
-            char c = body.charAt(i);
-            if (c == '\\') {
-                char e = body.charAt(i + 1); // subset-validated: never trailing
-                String expansion = null;
-                if (inClass) {
-                    switch (e) {
-                        case 'd': expansion = "0-9"; break;
-                        case 'w': expansion = "0-9A-Za-z_"; break;
-                        case 's': expansion = " \\t\\n\\r\\f\\x0B"; break;
-                        case 'v': expansion = "\\x0B"; break;
-                        default: break;
-                    }
-                } else {
-                    switch (e) {
-                        case 'd': expansion = "[0-9]"; break;
-                        case 'D': expansion = "[^0-9]"; break;
-                        case 'w': expansion = "[0-9A-Za-z_]"; break;
-                        case 'W': expansion = "[^0-9A-Za-z_]"; break;
-                        case 's': expansion = "[ \\t\\n\\r\\f\\x0B]"; break;
-                        case 'S': expansion = "[^ \\t\\n\\r\\f\\x0B]"; break;
-                        case 'v': expansion = "\\x0B"; break;
-                        case 'b': expansion = B_BOUNDARY; break;
-                        case 'B': expansion = B_NON_BOUNDARY; break;
-                        default: break;
-                    }
-                }
-                if (expansion != null) out.append(expansion);
-                else out.append(c).append(e);
-                i++;
-                continue;
-            }
-            if (!inClass && c == '.' && !dotAll) {
-                out.append("[^\\n]");
-                continue;
-            }
-            if (!inClass && c == '$' && !multiline) {
-                out.append("\\z"); // this engine's own $ also matches before a final line break (runtime#118)
-                continue;
-            }
-            if (!inClass && c == '[') {
-                inClass = true;
-                out.append(c);
-                if (i + 1 < n && body.charAt(i + 1) == '^') out.append(body.charAt(++i));
-                // A ] first in a class is one of its characters to this engine, never its end.
-                if (i + 1 < n && body.charAt(i + 1) == ']') out.append(body.charAt(++i));
-                continue;
-            }
-            if (inClass && c == ']') inClass = false;
-            out.append(c);
-        }
-        return out.toString();
-    }
-
-    /** fn:matches semantics: UNANCHORED. Java's Pattern counts code points natively;
-     * case folding adds UNICODE_CASE per the pinned Unicode simple folding. */
     private static boolean matchesPattern(String input, String pattern) {
         return compileMatches(pattern).test(input);
     }
@@ -538,27 +342,14 @@ public final class Expression {
      * Compile a {@code Matches} pattern once, for testing many inputs against it: the returned
      * test gives exactly what {@link #matches matches(input, pattern)} gives. Compiling refuses
      * exactly what {@code matches} refuses, with the same {@link ExpressionError}, so a pattern
-     * outside the pinned subset fails here, never later at a test. The test holds no state
-     * between calls, and is safe to share between threads.
+     * outside the pinned subset fails here, never later at a test. What a test
+     * was given before never changes what it gives, and threads may share it.
      *
      * @throws ExpressionError when the pattern is outside the pinned subset
      */
     public static Predicate<String> compileMatches(String pattern) {
-        MatchesPattern parsed = parseMatchesPattern(pattern);
-        String flags = parsed.flags();
-        String body = parsed.body();
-        boolean dotAll = flags.indexOf('s') >= 0;
-        int f = 0;
-        if (flags.indexOf('i') >= 0) f |= Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
-        if (flags.indexOf('m') >= 0) f |= Pattern.MULTILINE;
-        if (dotAll) f |= Pattern.DOTALL;
-        Pattern compiled;
-        try {
-            compiled = Pattern.compile(expandShorthandClasses(body, dotAll, (f & Pattern.MULTILINE) != 0), f);
-        } catch (PatternSyntaxException e) {
-            throw err("Matches pattern does not compile: " + pattern);
-        }
-        return input -> compiled.matcher(input).find();
+        return Matcher.compile(pattern, what ->
+            err("Matches pattern is outside the pinned regex subset (" + what + "): " + pattern));
     }
 
     /**

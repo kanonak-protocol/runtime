@@ -119,15 +119,9 @@ namespace Kanonak.Expression
     /// with no URI; predicates fail CLOSED (Equals cross-kind, the ordering comparisons on
     /// non-numbers, and StartsWith on any operand but a string yield 0).</para>
     ///
-    /// <para>MATCHES: the pinned RE2-compatible XSD-regex subset. .NET's Regex counts
-    /// UTF-16 CODE UNITS — the pinned unit is CODE POINTS — so this engine owes the
-    /// largest translations: <c>.</c> compiles to a surrogate-pair-aware alternation
-    /// (one astral character is one <c>.</c>), and <c>\b</c>/<c>\B</c> compile to
-    /// explicit ASCII-word-class lookarounds (.NET's native <c>\b</c> is Unicode).
-    /// The shorthand expansions are load-bearing (.NET's native <c>\d</c>/<c>\w</c>/<c>\s</c>
-    /// are Unicode); case folding pins to Unicode simple folding via
-    /// IgnoreCase|CultureInvariant. Host lookaround in the COMPILED form is fine — the
-    /// subset restriction is on what authors write.</para>
+    /// <para>MATCHES: the pinned RE2-compatible XSD-regex subset, which this port compiles itself,
+    /// by the same steps as every other, so a pattern means the same in each. The README's Matches
+    /// section says what it holds.</para>
     /// </summary>
     /// <summary>The binding in force for an iterating body: the loopVar and element Index of the source value coerced to a list.</summary>
     public sealed class AlignedElement
@@ -574,214 +568,27 @@ namespace Kanonak.Expression
 
         // -- Matches: the pinned RE2-compatible XSD-regex subset ---------------
 
-        static readonly Regex FlagPrefix = new Regex(@"^\(\?([ims]+)\)");
-        static readonly Regex Quantifier = new Regex(@"^\{\d+(,\d*)?\}");
-        const string AllowedEscapes = @"dDwWsSbBnrtfv.*+?()[]{}|^$\/";
-
-        // The ASCII word-boundary lookarounds — .NET's native \b is Unicode.
-        const string Word = "[0-9A-Za-z_]";
-        static readonly string BBoundary =
-            "(?:(?<=" + Word + ")(?!" + Word + ")|(?<!" + Word + ")(?=" + Word + "))";
-        static readonly string BNonBoundary =
-            "(?:(?<=" + Word + ")(?=" + Word + ")|(?<!" + Word + ")(?!" + Word + "))";
-
-        // Code-point `.` — one astral character (a surrogate pair) is ONE dot.
-        const string DotNoNewline = "(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\n\uD800-\uDFFF])";
-        const string DotAllPoints = "(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\uD800-\uDFFF])";
-
         /// <summary>
-        /// Validate a <c>Matches</c> pattern against the pinned subset — the intersection of RE2
-        /// and the host regex engines, chosen so every port compiles the same pattern to the same
-        /// language. RE2 is both the restrictive common denominator and ReDoS-safe (no
-        /// catastrophic backtracking), which is a REQUIREMENT for a predicate that may gate on
-        /// adversarial input. Out-of-subset constructs are a LOUD <see cref="ExpressionError"/>,
-        /// the same discipline as Round/Modulo; WIDENING the subset later (an error becoming a
-        /// defined result) is additive within v2.
+        /// Validate a <c>Matches</c> pattern against the pinned subset, by compiling it as <see
+        /// cref="Matches"/> and the <c>tx.Matches</c> fold do, so the three never disagree. Every
+        /// port accepts the same patterns and reads each the same way; the README's Matches section
+        /// says which. A pattern outside it is an <see cref="ExpressionError"/>, the same
+        /// discipline as Round/Modulo; WIDENING the subset later (an error becoming a defined
+        /// result) is additive within v2.
         /// </summary>
-        /// <remarks>
-        /// <para>COUNTING UNIT — pinned: <c>.</c> and quantifiers count Unicode CODE POINTS, in
-        /// every port. An astral-plane character (a surrogate pair in UTF-16 hosts) is ONE
-        /// <c>.</c>, and <c>.{3}</c> matches exactly three code points.</para>
-        /// <para>Allowed: literals; <c>.</c>; anchors <c>^</c> <c>$</c>; alternation <c>|</c>;
-        /// groups <c>(...)</c>, <c>(?:...)</c>; a WHOLE-PATTERN flag prefix over <c>i</c>/<c>m</c>/<c>s</c>
-        /// (<c>(?i)</c> at position 0 only, each flag at most once); quantifiers <c>*</c> <c>+</c>
-        /// <c>?</c> <c>{m}</c> <c>{m,}</c> <c>{m,n}</c>; character classes with ranges and negation;
-        /// escapes <c>\d \D \w \W \s \S \b \B \n \r \t \f \v \xHH</c>, escaped syntax punctuation
-        /// (<c>\. \* \+ \? \( \) \[ \] \{ \} \| \^ \$ \\ \/</c>), and <c>\-</c> inside character
-        /// classes.</para>
-        /// <para>Rejected (divergent or unsafe across engines): lookahead/lookbehind, named groups,
-        /// backreferences (<c>\1</c>…, <c>\k</c>), MID-pattern flag groups (<c>(?i:…)</c>), a
-        /// REPEATED flag in the prefix (<c>(?ii)</c>), <c>\p{…}</c>/<c>\P{…}</c> unicode property
-        /// classes, POSIX classes (<c>[[:alpha:]]</c>), class intersection (<c>&amp;&amp;</c>),
-        /// atomic groups, conditionals, comments, octal/<c>\u</c>/<c>\x{…}</c> escapes, escaped
-        /// space, <c>\-</c> outside a class, and a bare unescaped <c>{</c> that is not a
-        /// quantifier (literal braces must be escaped).</para>
-        /// <para>A thin wrapper over the same parse the evaluator runs, so a pattern
-        /// <see cref="Matches"/> (and <c>tx.Matches</c>) evaluates is exactly a pattern this
-        /// checker accepts — the two cannot drift apart.</para>
-        /// </remarks>
+        /// <remarks><c>.</c> and quantifiers count Unicode CODE POINTS, so an astral-plane
+        /// character is ONE <c>.</c>. A pattern has at most 10,000 steps once its counts are
+        /// written out, and a test takes time in proportion to its text's length times the
+        /// pattern's steps.</remarks>
         /// <param name="pattern">The whole authored pattern, flag prefix included.</param>
         /// <exception cref="ExpressionError">The pattern is outside the pinned subset.</exception>
         /// <exception cref="ArgumentNullException"><paramref name="pattern"/> is null.</exception>
         public static void ValidateMatchesPattern(string pattern)
         {
             if (pattern == null) throw new ArgumentNullException(nameof(pattern));
-            ParseMatchesPattern(pattern);
+            CompileMatches(pattern);
         }
 
-        /// <summary>THE definition of a valid <c>Matches</c> pattern: the single
-        /// place that decides what the pinned subset accepts AND how a whole
-        /// pattern decomposes into its flag prefix and body. Every diagnostic
-        /// quotes the WHOLE pattern the caller passed, never the stripped body.</summary>
-        static (string Flags, string Body) ParseMatchesPattern(string pattern)
-        {
-            void Fail(string what)
-                => throw Err("Matches pattern is outside the pinned regex subset (" + what + "): " + pattern);
-
-            // Whole-pattern flag prefix - position 0 only, over i/m/s, EACH AT MOST
-            // ONCE. The repeat rule is the subset's, not the host engine's: the JS
-            // engine rejects (?ii) at compile time while the Go, Python and Rust
-            // engines accept it, so the subset decides rather than the host.
-            string flags = "";
-            string body = pattern;
-            var prefix = FlagPrefix.Match(pattern);
-            if (prefix.Success)
-            {
-                flags = prefix.Groups[1].Value;
-                var seen = new HashSet<char>();
-                foreach (var f in flags)
-                    if (!seen.Add(f)) Fail("repeated flag in prefix (?" + flags + ")");
-                body = pattern.Substring(prefix.Length);
-            }
-            bool inClass = false;
-            int n = body.Length;
-            for (int i = 0; i < n; i++)
-            {
-                char c = body[i];
-                if (c == '\\')
-                {
-                    if (i + 1 >= n) Fail("trailing backslash");
-                    char e = body[i + 1];
-                    if (e == 'x')
-                    {
-                        if (i + 2 < n && body[i + 2] == '{') Fail(@"\x{…} escape");
-                        if (i + 3 >= n || !Uri.IsHexDigit(body[i + 2]) || !Uri.IsHexDigit(body[i + 3]))
-                            Fail(@"\x escape must be \xHH");
-                        i += 3;
-                        continue;
-                    }
-                    if (e >= '0' && e <= '9') Fail(@"backreference or octal escape \" + e);
-                    if (e == 'p' || e == 'P') Fail(@"unicode property class \" + e + "{…}");
-                    if (e == 'k') Fail(@"named backreference \k");
-                    if (e == 'u') Fail(@"\u escape");
-                    if (e == '-')
-                    {
-                        if (!inClass) Fail(@"\- outside a character class");
-                        i++;
-                        continue;
-                    }
-                    if ((e == 'b' || e == 'B' || e == 'D' || e == 'W' || e == 'S') && inClass)
-                        Fail(@"\" + e + " inside a character class");
-                    if (AllowedEscapes.IndexOf(e) < 0) Fail(@"escape \" + e);
-                    i++;
-                    continue;
-                }
-                if (inClass)
-                {
-                    if (c == ']') inClass = false;
-                    else if (c == '&' && i + 1 < n && body[i + 1] == '&') Fail("character-class intersection &&");
-                    else if (c == '[' && i + 1 < n && body[i + 1] == ':') Fail("POSIX class [[:…:]]");
-                    continue;
-                }
-                if (c == '[') { inClass = true; continue; }
-                if (c == '(' && i + 1 < n && body[i + 1] == '?')
-                {
-                    if (i + 2 >= n || body[i + 2] != ':') Fail("group construct (?");
-                    i += 2;
-                    continue;
-                }
-                if (c == '{')
-                {
-                    // A bare `{` must start a valid quantifier — the SCANNER enforces
-                    // this uniformly (a literal brace is written \{).
-                    if (!Quantifier.IsMatch(body.Substring(i)))
-                        Fail("bare '{' that is not a quantifier (write \\{)");
-                }
-            }
-            if (inClass) Fail("unterminated character class");
-            return (flags, body);
-        }
-
-        /// <summary>The pinned ASCII expansions plus THIS engine's owed translations:
-        /// `.` becomes the surrogate-pair-aware code-point alternation, and \b/\B become
-        /// the explicit ASCII-boundary lookarounds.</summary>
-        static string ExpandShorthandClasses(string body, bool dotAll, bool multiline)
-        {
-            var sb = new StringBuilder(body.Length + 32);
-            bool inClass = false;
-            int n = body.Length;
-            for (int i = 0; i < n; i++)
-            {
-                char c = body[i];
-                if (c == '\\')
-                {
-                    char e = body[i + 1]; // subset-validated: never trailing
-                    string expansion = null;
-                    if (inClass)
-                    {
-                        switch (e)
-                        {
-                            case 'd': expansion = "0-9"; break;
-                            case 'w': expansion = "0-9A-Za-z_"; break;
-                            case 's': expansion = @" \t\n\r\f\x0B"; break;
-                        }
-                    }
-                    else
-                    {
-                        switch (e)
-                        {
-                            case 'd': expansion = "[0-9]"; break;
-                            case 'D': expansion = "[^0-9]"; break;
-                            case 'w': expansion = "[0-9A-Za-z_]"; break;
-                            case 'W': expansion = "[^0-9A-Za-z_]"; break;
-                            case 's': expansion = @"[ \t\n\r\f\x0B]"; break;
-                            case 'S': expansion = @"[^ \t\n\r\f\x0B]"; break;
-                            case 'b': expansion = BBoundary; break;
-                            case 'B': expansion = BNonBoundary; break;
-                        }
-                    }
-                    if (expansion != null) sb.Append(expansion);
-                    else { sb.Append(c); sb.Append(e); }
-                    i++;
-                    continue;
-                }
-                if (!inClass && c == '.')
-                {
-                    sb.Append(dotAll ? DotAllPoints : DotNoNewline);
-                    continue;
-                }
-                if (!inClass && c == '$' && !multiline)
-                {
-                    sb.Append(@"\z"); // this engine's own $ also matches before a final line feed (runtime#118)
-                    continue;
-                }
-                if (!inClass && c == '[')
-                {
-                    inClass = true;
-                    sb.Append(c);
-                    if (i + 1 < n && body[i + 1] == '^') sb.Append(body[++i]);
-                    // A ] first in a class is one of its characters to this engine, never its end.
-                    if (i + 1 < n && body[i + 1] == ']') sb.Append(body[++i]);
-                    continue;
-                }
-                if (inClass && c == ']') inClass = false;
-                sb.Append(c);
-            }
-            return sb.ToString();
-        }
-
-        /// <summary>fn:matches semantics: UNANCHORED. Case folding pins to Unicode simple
-        /// folding via IgnoreCase|CultureInvariant.</summary>
         static bool MatchesPattern(string input, string pattern) => CompileMatches(pattern)(input);
 
         /// <summary>
@@ -789,8 +596,8 @@ namespace Kanonak.Expression
         /// returned test gives exactly what <see cref="Matches"/> gives for the same input and
         /// pattern. Compiling refuses exactly what <see cref="Matches"/> refuses, with the same
         /// <see cref="ExpressionError"/>, so a pattern outside the pinned subset fails here, never
-        /// later at a test. The test holds no state between calls, and may be called from several
-        /// threads at once.
+        /// later at a test. What a test was given before never changes what it gives, and
+        /// threads may share it.
         /// </summary>
         /// <param name="pattern">The whole authored pattern, flag prefix included.</param>
         /// <exception cref="ExpressionError">The pattern is outside the pinned subset.</exception>
@@ -799,25 +606,12 @@ namespace Kanonak.Expression
         public static Func<string, bool> CompileMatches(string pattern)
         {
             if (pattern == null) throw new ArgumentNullException(nameof(pattern));
-            var (flags, body) = ParseMatchesPattern(pattern);
-            bool dotAll = flags.IndexOf('s') >= 0;
-            var opts = RegexOptions.None;
-            if (flags.IndexOf('i') >= 0) opts |= RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
-            if (flags.IndexOf('m') >= 0) opts |= RegexOptions.Multiline;
-            // `s` (dotAll) rides the dot TRANSLATION, not RegexOptions.Singleline.
-            Regex compiled;
-            try
-            {
-                compiled = new Regex(ExpandShorthandClasses(body, dotAll, opts.HasFlag(RegexOptions.Multiline)), opts);
-            }
-            catch (ArgumentException)
-            {
-                throw Err("Matches pattern does not compile: " + pattern);
-            }
+            Func<string, bool> test = Matcher.Compile(pattern, what =>
+                Err("Matches pattern is outside the pinned regex subset (" + what + "): " + pattern));
             return input =>
             {
                 if (input == null) throw new ArgumentNullException(nameof(input));
-                return compiled.IsMatch(input);
+                return test(input);
             };
         }
 

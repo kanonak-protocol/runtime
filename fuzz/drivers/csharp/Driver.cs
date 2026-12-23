@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using Kanonak.Canonical;
+using Kanonak.Expression;
 
 internal sealed class Driver
 {
@@ -51,7 +52,13 @@ internal sealed class Driver
 
     private string Result()
     {
-        if (Token() == "lexical")
+        string what = Token();
+        if (what == "matches")
+        {
+            Func<string, bool> test = Expr.CompileMatches(Text());
+            return Encode(string.Concat(Many(() => test(Text()) ? "1" : "0")));
+        }
+        if (what == "lexical")
         {
             string tag = Token();
             Carrier carrier = Enum.GetValues<Carrier>().Single(c => c.Tag() == tag);
@@ -64,7 +71,7 @@ internal sealed class Driver
     private static string Outcome(string line)
     {
         try { return new Driver(line).Result(); }
-        catch (Exception e) { return e.GetType() == typeof(FormatException) ? "!" : "?" + e.GetType().Name; }
+        catch (Exception e) { return e.GetType() == typeof(FormatException) || e is ExpressionError ? "!" : "?" + e.GetType().Name; }
     }
 
     private static void Main(string[] args) =>

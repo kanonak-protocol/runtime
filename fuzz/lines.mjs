@@ -7,7 +7,7 @@ export function readInput(line) {
   const [what, ...tokens] = line.split(' ');
   const isText = (token) => /^x([0-9a-f]{2})*$/.test(token);
   return {
-    kind: what === 'form' ? 'form' : tokens[0],
+    kind: what === 'lexical' ? tokens[0] : what,
     text: tokens.filter(isText).map(decoded).join('\n'),
     shown: [what, ...tokens.map((token) => (isText(token) ? visible(decoded(token)) : token))].join(' '),
   };

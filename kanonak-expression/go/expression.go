@@ -31,11 +31,9 @@
 // the leaf, so a caller subtree keeps the lexical scope it was written in
 // (runtime#25).
 //
-// MATCHES: the pinned RE2-compatible XSD-regex subset — this engine IS the
-// RE2 family, so the subset is native: code points (runes) are the counting
-// unit, \b is the ASCII word boundary. The shorthand classes still expand
-// textually (the dialect DEFINES them by expansion; Go's native \s lacks
-// \x0B, so expansion is load-bearing here too).
+// MATCHES: the pinned RE2-compatible XSD-regex subset, which this port compiles
+// itself, by the same steps as every other, so a pattern means the same in
+// each. The README's Matches section says what it holds.
 //
 // A change to any primitive, value rule, or dispatch entry requires a NEW
 // ExpressionRuntimeVersion, never an edit in place.
@@ -563,62 +561,17 @@ func kindPredicate(typ string, v Value) (float64, bool) {
 
 // --- Matches: the pinned RE2-compatible XSD-regex subset --------------------
 
-var flagPrefixRe = regexp.MustCompile(`^\(\?([ims]+)\)`)
-var quantifierRe = regexp.MustCompile(`^\{\d+(,\d*)?\}`)
-
-// hasRepeatedFlag reports whether a prefix flag set repeats a flag.
-func hasRepeatedFlag(flags string) bool {
-	seen := map[rune]bool{}
-	for _, f := range flags {
-		if seen[f] {
-			return true
-		}
-		seen[f] = true
-	}
-	return false
-}
-
-var allowedEscapes = map[rune]bool{
-	'd': true, 'D': true, 'w': true, 'W': true, 's': true, 'S': true,
-	'b': true, 'B': true, 'n': true, 'r': true, 't': true, 'f': true, 'v': true,
-	'.': true, '*': true, '+': true, '?': true, '(': true, ')': true,
-	'[': true, ']': true, '{': true, '}': true, '|': true, '^': true,
-	'$': true, '\\': true, '/': true,
-}
-
-// ValidateMatchesPattern validates a Matches pattern against the pinned subset
-// — the intersection of RE2 and the host regex engines, chosen so every port
-// compiles the same pattern to the same language. RE2 is both the restrictive
-// common denominator and ReDoS-safe (no catastrophic backtracking), which is a
-// REQUIREMENT for a predicate that may gate on adversarial input. An
-// out-of-subset construct is an *Error (a LOUD error, the same discipline as
-// Round/Modulo); nil means the pattern is in the subset. WIDENING the subset
-// later (an error becoming a defined result) is additive within v2.
+// ValidateMatchesPattern validates a Matches pattern against the pinned subset,
+// by compiling it as Matches and the tx.Matches fold do, so the three never
+// disagree. Every port accepts the same patterns and reads each the same way;
+// the README's Matches section says which. A pattern outside it is an *Error,
+// the same discipline as Round/Modulo; WIDENING the subset later (an error
+// becoming a defined result) is additive within v2.
 //
-// COUNTING UNIT — pinned: . and quantifiers count Unicode CODE POINTS, in
-// every port. An astral-plane character is ONE ., and .{3} matches exactly
-// three code points — RE2's rune model, native to this port, and what
-// SHACL/SPARQL string length means. The astral vectors gate this.
-//
-// Allowed: literals; .; anchors ^ $; alternation |; groups (...), (?:...); a
-// WHOLE-PATTERN flag prefix over i/m/s ((?i) at position 0 only, each flag at
-// most once); quantifiers * + ? {m} {m,} {m,n}; character classes with ranges
-// and negation; escapes \d \D \w \W \s \S \b \B \n \r \t \f \v \xHH, escaped
-// syntax punctuation (\. \* \+ \? \( \) \[ \] \{ \} \| \^ \$ \\ \/), and \-
-// inside character classes.
-//
-// Rejected (divergent or unsafe across engines): lookahead/lookbehind, named
-// groups, backreferences (\1…, \k), MID-pattern flag groups ((?i:…) — not
-// portable to the JS and Python engines), a REPEATED flag in the prefix ((?ii)
-// — the JS engine rejects it while the Go, Python and Rust engines accept it),
-// \p{…}/\P{…} unicode property classes, POSIX classes ([[:alpha:]]), class
-// intersection (&&), atomic groups, conditionals, comments, octal/\u/\x{…}
-// escapes, escaped space (\ ), \- outside a class, and a bare unescaped { that
-// is not a quantifier (literal braces must be escaped — engines disagree on the
-// lenient reading, so the subset requires the explicit form).
-//
-// It applies exactly the rules Matches and the fold's tx.Matches apply: all
-// three route through the same parser, so they cannot drift apart.
+// . and quantifiers count Unicode CODE POINTS, so an astral-plane character is
+// one of them. A pattern has at most 10,000 steps once its counts are written out,
+// and a test takes time in proportion to its text's length times the pattern's
+// steps.
 func ValidateMatchesPattern(pattern string) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -629,191 +582,20 @@ func ValidateMatchesPattern(pattern string) (err error) {
 			panic(r)
 		}
 	}()
-	validateMatchesPattern(pattern)
+	compilePattern(pattern)
 	return nil
 }
 
-// validateMatchesPattern — check a WHOLE pattern against the pinned subset,
-// flag prefix included. Thin wrapper over parseMatchesPattern so the checker
-// and the evaluator can never disagree about what is valid.
-func validateMatchesPattern(pattern string) {
-	parseMatchesPattern(pattern)
-}
-
-// parseMatchesPattern — THE definition of a valid Matches pattern: the single
-// place that decides what the pinned subset accepts AND how a whole pattern
-// decomposes into flag prefix and body. Every diagnostic quotes the WHOLE
-// pattern the caller passed, never the flag-stripped body.
-func parseMatchesPattern(pattern string) (flags, body string) {
-	fail := func(what string) {
-		raise("Matches pattern is outside the pinned regex subset (%s): %s", what, pattern)
-	}
-	// Whole-pattern flag prefix - position 0 only, over i/m/s, EACH AT MOST
-	// ONCE. The repeat rule is the subset's, not the host engine's: the JS
-	// engine rejects (?ii) at compile time while the Go, Python and Rust
-	// engines accept it, so the subset decides rather than the host.
-	body = pattern
-	if m := flagPrefixRe.FindStringSubmatch(pattern); m != nil {
-		flags = m[1]
-		if hasRepeatedFlag(flags) {
-			fail("repeated flag in prefix (?" + flags + ")")
-		}
-		body = pattern[len(m[0]):]
-	}
-	chars := []rune(body)
-	inClass := false
-	for i := 0; i < len(chars); i++ {
-		c := chars[i]
-		if c == '\\' {
-			if i+1 >= len(chars) {
-				fail("trailing backslash")
-			}
-			e := chars[i+1]
-			if e == 'x' {
-				if i+2 < len(chars) && chars[i+2] == '{' {
-					fail(`\x{…} escape`)
-				}
-				if i+3 >= len(chars) || !isHex(chars[i+2]) || !isHex(chars[i+3]) {
-					fail(`\x escape must be \xHH`)
-				}
-				i += 3
-				continue
-			}
-			if e >= '0' && e <= '9' {
-				fail(fmt.Sprintf(`backreference or octal escape \%c`, e))
-			}
-			if e == 'p' || e == 'P' {
-				fail(fmt.Sprintf(`unicode property class \%c{…}`, e))
-			}
-			if e == 'k' {
-				fail(`named backreference \k`)
-			}
-			if e == 'u' {
-				fail(`\u escape`)
-			}
-			if e == '-' {
-				if !inClass {
-					fail(`\- outside a character class`)
-				}
-				i++
-				continue
-			}
-			if (e == 'b' || e == 'B' || e == 'D' || e == 'W' || e == 'S') && inClass {
-				fail(fmt.Sprintf(`\%c inside a character class`, e))
-			}
-			if !allowedEscapes[e] {
-				fail(fmt.Sprintf(`escape \%c`, e))
-			}
-			i++
-			continue
-		}
-		if inClass {
-			if c == ']' {
-				inClass = false
-			} else if c == '&' && i+1 < len(chars) && chars[i+1] == '&' {
-				fail("character-class intersection &&")
-			} else if c == '[' && i+1 < len(chars) && chars[i+1] == ':' {
-				fail("POSIX class [[:…:]]")
-			}
-			continue
-		}
-		if c == '[' {
-			inClass = true
-			continue
-		}
-		if c == '(' && i+1 < len(chars) && chars[i+1] == '?' {
-			// Only (?: survives mid-pattern; the flag prefix splits off first.
-			if i+2 >= len(chars) || chars[i+2] != ':' {
-				fail("group construct (?")
-			}
-			i += 2
-			continue
-		}
-		if c == '{' {
-			// A bare `{` must start a valid quantifier — the SCANNER enforces
-			// this uniformly (a literal brace is written \{).
-			if !quantifierRe.MatchString(string(chars[i:])) {
-				fail(`bare '{' that is not a quantifier (write \{)`)
-			}
-		}
-	}
-	if inClass {
-		fail("unterminated character class")
-	}
-	return flags, body
-}
-
-// expandShorthandClasses — the pinned ASCII expansions (the dialect DEFINES
-// the shorthands by these). \b/\B stay as-written: Go's RE2 \b is the ASCII
-// word boundary natively. Load-bearing here too: Go's native \s lacks \x0B.
-func expandShorthandClasses(body string) string {
-	chars := []rune(body)
-	var out strings.Builder
-	inClass := false
-	for i := 0; i < len(chars); i++ {
-		c := chars[i]
-		if c == '\\' {
-			e := chars[i+1] // subset-validated: never a trailing backslash
-			var expansion string
-			if inClass {
-				switch e {
-				case 'd':
-					expansion = "0-9"
-				case 'w':
-					expansion = "0-9A-Za-z_"
-				case 's':
-					expansion = ` \t\n\r\f\x0B`
-				}
-			} else {
-				switch e {
-				case 'd':
-					expansion = "[0-9]"
-				case 'D':
-					expansion = "[^0-9]"
-				case 'w':
-					expansion = "[0-9A-Za-z_]"
-				case 'W':
-					expansion = "[^0-9A-Za-z_]"
-				case 's':
-					expansion = `[ \t\n\r\f\x0B]`
-				case 'S':
-					expansion = `[^ \t\n\r\f\x0B]`
-				}
-			}
-			if expansion != "" {
-				out.WriteString(expansion)
-			} else {
-				out.WriteRune(c)
-				out.WriteRune(e)
-			}
-			i++
-			continue
-		}
-		if !inClass && c == '[' {
-			inClass = true
-		} else if inClass && c == ']' {
-			inClass = false
-		}
-		out.WriteRune(c)
-	}
-	return out.String()
-}
-
-// matchesPattern — fn:matches semantics: UNANCHORED. This engine is the RE2
-// family: runes (code points) are the native counting unit.
 func matchesPattern(input, pattern string) bool {
-	test, err := CompileMatches(pattern)
-	if err != nil {
-		panic(err)
-	}
-	return test(input)
+	return compilePattern(pattern)(input)
 }
 
 // CompileMatches compiles a Matches pattern once, for testing many inputs
 // against it: the returned test gives exactly what Matches(input, pattern)
 // gives. Compiling refuses exactly what Matches refuses, with the same *Error,
 // so a pattern outside the pinned subset fails here, never later at a test.
-// The test holds no state between calls, and is safe for concurrent use.
+// What a test was given before never changes what it gives, and it's safe for
+// concurrent use.
 func CompileMatches(pattern string) (test func(input string) bool, err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -824,16 +606,7 @@ func CompileMatches(pattern string) (test func(input string) bool, err error) {
 			panic(r)
 		}
 	}()
-	flags, body := parseMatchesPattern(pattern)
-	expanded := expandShorthandClasses(body)
-	if flags != "" {
-		expanded = "(?" + flags + ")" + expanded
-	}
-	re, compileErr := regexp.Compile(expanded)
-	if compileErr != nil {
-		raise("Matches pattern does not compile: %s", pattern)
-	}
-	return re.MatchString, nil
+	return compilePattern(pattern), nil
 }
 
 // Matches tests input against pattern exactly as tx.Matches evaluates it: the

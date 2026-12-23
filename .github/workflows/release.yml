@@ -190,6 +190,7 @@ jobs:
       - run: node kanonak-canonical/vectors/gen-ieee-vectors/generate.mjs --check
       - run: node kanonak-canonical/vectors/gen-temporal-vectors/generate.mjs --check
       - run: node kanonak-canonical/swift/gen-compositions/generate.mjs --check
+      - run: node kanonak-expression/gen-folding/generate.mjs --check
       - run: |
           npm run build      -w @kanonak-protocol/canonical
           npm run typecheck  -w @kanonak-protocol/canonical

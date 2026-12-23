@@ -6,5 +6,6 @@ publish = false
 
 [dependencies]
 kanonak-canonical = { path = "../../../kanonak-canonical/rust" }
+kanonak-expression = { path = "../../../kanonak-expression/rust" }
 
 [workspace]

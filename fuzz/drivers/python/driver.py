@@ -1,9 +1,11 @@
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "kanonak-canonical" / "python"))
+for library in ("kanonak-canonical", "kanonak-expression"):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / library / "python"))
 
 import kanonak_canonical as canonical
+import kanonak_expression as expression
 
 
 def text(token):
@@ -46,7 +48,11 @@ class Reader:
 
 def result(line):
     reader = Reader(line.split(" "))
-    if reader.token() == "lexical":
+    what = reader.token()
+    if what == "matches":
+        test = expression.compile_matches(text(reader.token()))
+        return encode("".join(reader.many(lambda: "1" if test(text(reader.token())) else "0")))
+    if what == "lexical":
         return encode(canonical.canonical_scalar_lexical(canonical.Carrier(reader.token()), text(reader.token())))
     package = canonical.Package(reader.many(lambda: canonical.Subject(text(reader.token()), reader.statements())))
     return f"{encode(canonical.canonical_form(package))} {canonical.canonical_hash(package)}"
@@ -56,7 +62,7 @@ def outcome(line):
     try:
         return result(line)
     except Exception as error:
-        return "!" if type(error) is ValueError else f"?{type(error).__name__}"
+        return "!" if type(error) in (ValueError, expression.ExpressionError) else f"?{type(error).__name__}"
 
 
 lines = Path(sys.argv[1]).read_text("utf-8").splitlines()

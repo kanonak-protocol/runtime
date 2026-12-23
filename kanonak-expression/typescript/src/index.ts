@@ -86,6 +86,7 @@
  * an edit in place. Adding an operator, or widening the Matches subset (an
  * error becoming a defined result), is additive WITHIN a version.
  */
+import { compilePattern } from './matcher.js';
 
 /** The frozen expression-runtime version (determinism contract). Not hashed. */
 export const EXPRESSION_RUNTIME_VERSION = '2';
@@ -457,217 +458,22 @@ const LIST_FOLDS: Record<string, ListFold> = {
 // ---------------------------------------------------------------------------
 
 /**
- * Validate a `Matches` pattern against the pinned subset — the intersection of
- * RE2 and the host regex engines, chosen so every port compiles the same
- * pattern to the same language. RE2 is both the restrictive common denominator
- * and ReDoS-safe (no catastrophic backtracking), which is a REQUIREMENT for a
- * predicate that may gate on adversarial input. Out-of-subset constructs are a
- * LOUD error, the same discipline as Round/Modulo; WIDENING the subset later
- * (an error becoming a defined result) is additive within v2.
+ * Validate a `Matches` pattern against the pinned subset, by compiling it as
+ * `matches` and the `tx.Matches` fold do, so the three never disagree. Every
+ * port accepts the same patterns and reads each the same way; the README's
+ * Matches section says which. A pattern outside it is an `ExpressionError`, the
+ * same discipline as Round/Modulo; WIDENING the subset later (an error becoming
+ * a defined result) is additive within v2.
  *
- * COUNTING UNIT — pinned: `.` and quantifiers count Unicode CODE POINTS, in
- * every port. An astral-plane character (a surrogate pair in UTF-16 hosts)
- * is ONE `.`, and `.{3}` matches exactly three code points — matching RE2's
- * rune model and Python's, and what SHACL/SPARQL string length means. The
- * UTF-16 engines must opt in (this port compiles with the `u` flag; Java
- * and C# ports normalize equivalently) — without the pin, `.{m,n}` counts
- * different units across exactly these seven targets, and the length
- * lowering (`(?s)^.{m,}$`) would judge astral input differently per
- * language. The astral vectors gate this: a port that counts code units
- * fails conformance, not the tenant.
- *
- * Allowed: literals; `.`; anchors `^` `$`; alternation `|`; groups `(...)`,
- * `(?:...)`; a WHOLE-PATTERN flag prefix over `i`/`m`/`s` (`(?i)` at position
- * 0 only, each flag at most once — each port translates it to its host flag
- * mechanism); quantifiers
- * `*` `+` `?` `{m}` `{m,}` `{m,n}`; character classes with ranges and
- * negation; escapes `\d \D \w \W \s \S \b \B \n \r \t \f \v \xHH`, escaped
- * syntax punctuation (`\.` `\*` `\+` `\?` `\(` `\)` `\[` `\]` `\{` `\}`
- * `\|` `\^` `\$` `\\` `\/`), and `\-` inside character classes.
- *
- * Rejected (divergent or unsafe across engines): lookahead/lookbehind, named
- * groups, backreferences (`\1`…, `\k`), MID-pattern flag groups (`(?i:…)` —
- * not portable to the JS and Python engines), a REPEATED flag in the prefix
- * (`(?ii)` — the JS engine rejects it while the Go, Python and Rust engines
- * accept it), `\p{…}`/`\P{…}` unicode
- * property classes, POSIX classes (`[[:alpha:]]`), class intersection
- * (`&&`), atomic groups, conditionals, comments, octal/`\u`/`\x{…}` escapes,
- * escaped space (`\ `), `\-` outside a class, and a bare unescaped `{` that
- * is not a quantifier (literal braces must be escaped — engines disagree on
- * the lenient reading, so the subset requires the explicit form).
+ * `.` and quantifiers count Unicode CODE POINTS, so an astral-plane character
+ * is ONE `.`. A pattern has at most 10,000 steps once its counts are written
+ * out, and a test takes time in proportion to its text's length times the
+ * pattern's steps.
  */
 export function validateMatchesPattern(pattern: string): void {
-  parseMatchesPattern(pattern);
+  compileMatches(pattern);
 }
 
-/**
- * THE definition of a valid `Matches` pattern: the single place that decides
- * what the pinned subset accepts AND how a whole pattern decomposes into its
- * flag prefix and body. {@link validateMatchesPattern} and `matchesPattern`
- * both route through this, so a pattern the runtime evaluates is exactly a
- * pattern the exported checker accepts — the two cannot drift apart, and a
- * caller can pre-flight an authored pattern without reimplementing any part
- * of the dialect.
- *
- * Every diagnostic quotes the WHOLE pattern the caller passed, never the
- * flag-stripped body — an author must not be told about a pattern they did
- * not write.
- */
-function parseMatchesPattern(pattern: string): { flags: string; body: string } {
-  const fail = (what: string): never => {
-    throw new ExpressionError(`Matches pattern is outside the pinned regex subset (${what}): ${pattern}`);
-  };
-
-  // Whole-pattern flag prefix - position 0 only, over i/m/s, EACH AT MOST
-  // ONCE. The repeat rule is the subset's, not the host engine's: the JS
-  // engine rejects (?ii) at compile time while the Go, Python and Rust
-  // engines accept it, so the subset decides rather than the host.
-  let flags = '';
-  let body = pattern;
-  const prefix = /^\(\?([ims]+)\)/.exec(pattern);
-  if (prefix) {
-    flags = prefix[1]!;
-    if (new Set(flags).size !== flags.length) fail(`repeated flag in prefix (?${flags})`);
-    body = pattern.slice(prefix[0].length);
-  }
-
-  // The u-legal intersection: character-class escapes, control escapes,
-  // \xHH, and escaped SYNTAX punctuation. `\-` is legal only INSIDE a class;
-  // `\ ` (escaped space) is not legal at all — both are Annex-B leniencies
-  // the code-point mode (and other engines) reject.
-  const ALLOWED_ESCAPES = new Set([
-    'd', 'D', 'w', 'W', 's', 'S', 'b', 'B', 'n', 'r', 't', 'f', 'v',
-    '.', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|', '^', '$', '\\', '/',
-  ]);
-  let inClass = false;
-  for (let i = 0; i < body.length; i++) {
-    const c = body[i];
-    if (c === '\\') {
-      const e = body[i + 1];
-      if (e === undefined) fail('trailing backslash');
-      if (e === 'x') {
-        // \xHH only — \x{…} (RE2 long form) is not portable to the JS engine.
-        const hex = body.slice(i + 2, i + 4);
-        if (!/^[0-9a-fA-F]{2}$/.test(hex)) fail('\\x escape must be \\xHH');
-        if (body[i + 2] === '{') fail('\\x{…} escape');
-        i += 3;
-        continue;
-      }
-      if (e >= '0' && e <= '9') fail(`backreference or octal escape \\${e}`);
-      if (e === 'p' || e === 'P') fail(`unicode property class \\${e}{…}`);
-      if (e === 'k') fail('named backreference \\k');
-      if (e === 'u') fail('\\u escape');
-      if (e === '-') {
-        if (!inClass) fail('\\- outside a character class');
-        i++;
-        continue;
-      }
-      if ((e === 'b' || e === 'B') && inClass) {
-        // In-class \b is backspace in JS but an error in RE2-family engines —
-        // reject the divergent reading; word boundaries are outside-class only.
-        fail(`\\${e} inside a character class`);
-      }
-      if ((e === 'D' || e === 'W' || e === 'S') && inClass) {
-        // A negated shorthand inside a class is inexpressible as a textual
-        // fragment under the pinned ASCII expansion — reject rather than
-        // inherit each engine's own reading.
-        fail(`\\${e} inside a character class`);
-      }
-      if (!ALLOWED_ESCAPES.has(e!)) fail(`escape \\${e}`);
-      i++;
-      continue;
-    }
-    if (inClass) {
-      if (c === ']') { inClass = false; continue; }
-      if (c === '&' && body[i + 1] === '&') fail('character-class intersection &&');
-      if (c === '[' && body[i + 1] === ':') fail('POSIX class [[:…:]]');
-      continue;
-    }
-    if (c === '[') { inClass = true; continue; }
-    if (c === '(' && body[i + 1] === '?') {
-      // Only (?: survives mid-pattern; the flag prefix (?ims) is legal at
-      // position 0 ONLY, and was already split off above — so any (? the
-      // scanner still sees is mid-pattern, including a SECOND prefix.
-      if (body[i + 2] !== ':') fail(`group construct (?${body[i + 2] ?? ''}`);
-      i += 2; // resume after '?:'
-      continue;
-    }
-    if (c === '{') {
-      // A bare `{` must start a valid quantifier — engines disagree on the
-      // lenient literal reading, so the SCANNER enforces the rule uniformly
-      // (a literal brace is written \{), not each host's compile behavior.
-      if (!/^\{\d+(,\d*)?\}/.test(body.slice(i))) {
-        fail("bare '{' that is not a quantifier (write \\{)");
-      }
-    }
-  }
-  if (inClass) fail('unterminated character class');
-  return { flags, body };
-}
-
-/**
- * The pinned ASCII expansions of the shorthand classes — the dialect defines
- * `\d` `\w` `\s` BY these expansions, and every port applies them textually
- * before compiling, because the native shorthands diverge across exactly our
- * targets (Rust/Python `\d` matches Arabic-Indic digits; JS `\s` matches
- * NBSP; `\b` is Unicode in Rust/Python, ASCII in JS/RE2). Outside a class
- * the shorthand becomes a bracketed class; inside a class it splices as a
- * fragment. `\b`/`\B` stay as-written — ASCII word boundaries, native in
- * this engine (Rust: `(?-u:\b)`; Python: `re.ASCII`).
- */
-const CLASS_EXPANSION_OUT: Record<string, string> = {
-  d: '[0-9]', D: '[^0-9]',
-  w: '[0-9A-Za-z_]', W: '[^0-9A-Za-z_]',
-  s: '[ \\t\\n\\r\\f\\x0B]', S: '[^ \\t\\n\\r\\f\\x0B]',
-};
-const CLASS_EXPANSION_IN: Record<string, string> = {
-  d: '0-9',
-  w: '0-9A-Za-z_',
-  s: ' \\t\\n\\r\\f\\x0B',
-};
-
-/** Apply the pinned ASCII expansions (subset-validated input, so every `\X`
- * is a known escape and class boundaries are well-formed). Also pins the
- * non-dotAll `.`: the dialect defines it as "any code point except \n" (the
- * RE2/Python/Go norm) — THIS engine natively excludes \r/U+2028/U+2029 as
- * well, so a non-dotAll `.` translates to `[^\n]`. Under `s`, every engine's
- * dotAll means "everything" and `.` passes through. */
-function expandShorthandClasses(body: string, dotAll: boolean): string {
-  let out = '';
-  let inClass = false;
-  for (let i = 0; i < body.length; i++) {
-    const c = body[i]!;
-    if (c === '\\') {
-      const e = body[i + 1]!;
-      const table = inClass ? CLASS_EXPANSION_IN : CLASS_EXPANSION_OUT;
-      const expansion = table[e];
-      if (expansion !== undefined) {
-        out += expansion;
-      } else {
-        out += c + e;
-      }
-      i++;
-      continue;
-    }
-    if (!inClass && c === '.' && !dotAll) {
-      out += '[^\\n]';
-      continue;
-    }
-    if (!inClass && c === '[') inClass = true;
-    else if (inClass && c === ']') inClass = false;
-    out += c;
-  }
-  return out;
-}
-
-/** Compile + test under fn:matches semantics: UNANCHORED (substring) — authors
- * write `^…$` for a whole-string match. The flag prefix splits off first
- * (translated to host RegExp flags), then the body is subset-validated, so
- * the host engine only ever sees portable constructs. Always compiled with
- * `u` — the pinned CODE-POINT counting unit (an astral character is one `.`;
- * `.{m,n}` counts code points, matching RE2/Python and SHACL string length).
- * `u` also rejects a bare literal `{`, turning an engine-divergent lenient
- * reading into the subset's loud error. */
 function matchesPattern(input: string, pattern: string): boolean {
   return compileMatches(pattern)(input);
 }
@@ -676,18 +482,13 @@ function matchesPattern(input: string, pattern: string): boolean {
  * Compile a `Matches` pattern once, for testing many inputs against it: the
  * returned test gives exactly what `matches(input, pattern)` gives. Compiling
  * refuses exactly what `matches` refuses, with the same `ExpressionError`, so a
- * pattern outside the pinned subset fails here, never later at a test. The
- * test holds no state between calls.
+ * pattern outside the pinned subset fails here, never later at a test. What a
+ * test was given before never changes what it gives.
  */
 export function compileMatches(pattern: string): (input: string) => boolean {
-  const { flags, body } = parseMatchesPattern(pattern);
-  let re: RegExp;
-  try {
-    re = new RegExp(expandShorthandClasses(body, flags.includes('s')), flags + 'u');
-  } catch {
-    throw new ExpressionError(`Matches pattern does not compile: ${pattern}`);
-  }
-  return (input) => re.test(input);
+  return compilePattern(pattern, (what) => {
+    throw new ExpressionError(`Matches pattern is outside the pinned regex subset (${what}): ${pattern}`);
+  });
 }
 
 /**

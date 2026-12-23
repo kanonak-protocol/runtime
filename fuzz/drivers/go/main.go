@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	canonical "github.com/kanonak-protocol/runtime/kanonak-canonical/go"
+	expression "github.com/kanonak-protocol/runtime/kanonak-expression/go"
 )
 
 func must[T any](value T, err error) T {
@@ -77,7 +78,20 @@ func result(line string) (outcome string) {
 		}
 	}()
 	r := &reader{strings.Split(line, " ")}
-	if r.token() == "lexical" {
+	what := r.token()
+	if what == "matches" {
+		test, err := expression.CompileMatches(text(r.token()))
+		if err != nil {
+			return "!"
+		}
+		return encode(strings.Join(many(r, func() string {
+			if test(text(r.token())) {
+				return "1"
+			}
+			return "0"
+		}), ""))
+	}
+	if what == "lexical" {
 		carrier := canonical.Carrier(r.token())
 		lexical, err := canonical.CanonicalScalarLexical(carrier, text(r.token()))
 		if err != nil {

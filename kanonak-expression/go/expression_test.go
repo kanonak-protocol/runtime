@@ -12,6 +12,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -600,4 +602,26 @@ func runAlignFile(t *testing.T, name string) {
 		pass++
 	}
 	t.Logf("%s: %d/%d pass", name, pass, len(doc.Vectors))
+}
+
+// One compiled pattern gives each goroutine its own answers, though it keeps where its steps lead between tests.
+func TestCompiledMatchesIsShared(t *testing.T) {
+	test, err := CompileMatches("^[ab]*a[ab]{10}$")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all sync.WaitGroup
+	for n := 0; n < 16; n++ {
+		all.Add(1)
+		go func() {
+			defer all.Done()
+			for i := n; i < 1<<16; i += 16 {
+				text := strings.NewReplacer("0", "a", "1", "b").Replace(fmt.Sprintf("%016b", i))
+				if test(text) != (text[5] == 'a') {
+					t.Errorf("wrong answer on %q", text)
+				}
+			}
+		}()
+	}
+	all.Wait()
 }

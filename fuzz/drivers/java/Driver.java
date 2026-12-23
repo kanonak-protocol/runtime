@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.kanonak.canonical.CanonicalForm;
@@ -13,6 +14,7 @@ import org.kanonak.canonical.CanonicalForm.Subject;
 import org.kanonak.canonical.CanonicalForm.Value;
 import org.kanonak.canonical.Carrier;
 import org.kanonak.canonical.Datatypes;
+import org.kanonak.expression.Expression;
 
 public final class Driver {
     private final String[] tokens;
@@ -61,7 +63,12 @@ public final class Driver {
     }
 
     private String result() {
-        if (token().equals("lexical")) {
+        String what = token();
+        if (what.equals("matches")) {
+            Predicate<String> test = Expression.compileMatches(text());
+            return encode(String.join("", many(() -> test.test(text()) ? "1" : "0")));
+        }
+        if (what.equals("lexical")) {
             Carrier carrier = Carrier.fromTag(token());
             return encode(Datatypes.canonicalScalarLexical(carrier, text()));
         }
@@ -73,7 +80,8 @@ public final class Driver {
         try {
             return new Driver(line).result();
         } catch (RuntimeException | StackOverflowError e) {
-            return e.getClass() == IllegalArgumentException.class ? "!" : "?" + e.getClass().getSimpleName();
+            boolean refused = e.getClass() == IllegalArgumentException.class || e instanceof Expression.ExpressionError;
+            return refused ? "!" : "?" + e.getClass().getSimpleName();
         }
     }
 
