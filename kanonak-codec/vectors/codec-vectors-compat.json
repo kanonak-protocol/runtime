@@ -149,6 +149,20 @@
               "datatype": "kanonak.org/core-xsd/string"
             }
           }
+        },
+        "example.com/cafes@1.0.0/Th\u00e9": {
+          "typeUri": "example.com/cafes@1.0.0/Th\u00e9",
+          "props": {}
+        }
+      },
+      "enums": {
+        "example.com/cafes@1.0.0/Cup": {
+          "typeUri": "example.com/cafes@1.0.0/Cup",
+          "members": {
+            "example.com/cafes@1.0.0/dor\u00e9": {
+              "label": "Dor\u00e9"
+            }
+          }
         }
       }
     }
@@ -375,6 +389,15 @@
           "cafe\u0301": "a"
         }
       }
+    },
+    {
+      "id": "type-spelled-another-way",
+      "schema": "accented",
+      "input": {
+        "$type": "example.com/cafes@1.0.0/The\u0301"
+      },
+      "why": "an address is compared character by character: this one writes its accent apart",
+      "expectError": "unknown-type"
     }
   ],
   "typeMatchesCases": [
@@ -453,6 +476,36 @@
       "classUri": "example.com/vocab@5.1.0/Application",
       "why": "a node with no type matches nothing",
       "expected": false
+    },
+    {
+      "id": "type-spelled-another-way",
+      "schema": "accented",
+      "node": {
+        "$type": "example.com/cafes@1.0.0/The\u0301"
+      },
+      "classUri": "example.com/cafes@1.0.0/Th\u00e9",
+      "why": "an address is compared character by character: this one writes its accent apart",
+      "expected": false
+    },
+    {
+      "id": "class-spelled-another-way",
+      "schema": "accented",
+      "node": {
+        "$type": "example.com/cafes@1.0.0/Th\u00e9"
+      },
+      "classUri": "example.com/cafes@1.0.0/The\u0301",
+      "why": "an address is compared character by character: this one writes its accent apart",
+      "expected": false
+    },
+    {
+      "id": "type-with-an-accent",
+      "schema": "accented",
+      "node": {
+        "$type": "example.com/cafes@1.0.0/Th\u00e9"
+      },
+      "classUri": "example.com/cafes@1.0.0/Th\u00e9",
+      "why": "and one spelled as the class is still matches",
+      "expected": true
     }
   ],
   "enumMemberCases": [
@@ -505,6 +558,24 @@
       "ref": "example.com/vocab/north",
       "why": "a versionless reference has no version to check",
       "expected": null
+    },
+    {
+      "id": "member-spelled-another-way",
+      "schema": "accented",
+      "ref": "example.com/cafes@1.0.0/dore\u0301",
+      "why": "an address is compared character by character: this one writes its accent apart",
+      "expected": null
+    },
+    {
+      "id": "member-with-an-accent",
+      "schema": "accented",
+      "ref": "example.com/cafes@1.0.0/dor\u00e9",
+      "why": "and one spelled as the member is still found",
+      "expected": {
+        "enumType": "example.com/cafes@1.0.0/Cup",
+        "uri": "example.com/cafes@1.0.0/dor\u00e9",
+        "label": "Dor\u00e9"
+      }
     }
   ],
   "hashCases": [
@@ -812,6 +883,18 @@
       ],
       "why": "the class declares no such name",
       "expectError": "hash-undeclared-statement"
+    },
+    {
+      "id": "type-spelled-another-way-cannot-hash",
+      "schema": "accented",
+      "nodes": [
+        {
+          "$type": "example.com/cafes@1.0.0/The\u0301",
+          "$id": "data.example/cafes@1.0.0/t1"
+        }
+      ],
+      "why": "an address is compared character by character: this one writes its accent apart",
+      "expectError": "unknown-type"
     }
   ]
 }
