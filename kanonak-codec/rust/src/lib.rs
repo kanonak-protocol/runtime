@@ -611,7 +611,7 @@ fn build_value(prop: &Json, raw: &Json, schema: &Json) -> Result<Value, CodecErr
         }
         return err(format!(
             "Object property expects a reference ({{\"$ref\": ...}}) or an embedded \
-             node (a map), got {}",
+             node (a map), got {} [not-a-node]",
             raw
         ));
     }

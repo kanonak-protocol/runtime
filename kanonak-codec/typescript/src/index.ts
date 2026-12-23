@@ -614,7 +614,7 @@ function assertNamedReference(uri: string, where: string): void {
 function valueOf(prop: CodecProp, raw: unknown, schema: CodecSchema): CanonicalInputValue {
   if (prop.kind === 'object') {
     // A node: a reference (`{ $ref }`) or an embedded resource.
-    if (raw && typeof raw === 'object') {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const map = raw as Record<string, unknown>;
       if ('$ref' in map) {
         if (typeof map.$ref !== 'string') {
@@ -626,7 +626,7 @@ function valueOf(prop: CodecProp, raw: unknown, schema: CodecSchema): CanonicalI
     }
     throw new Error(
       `Object property ${prop.predicate} expects a reference ({ $ref }) or an ` +
-        `embedded node (a map), got ${typeof raw}`
+        `embedded node (a map), got ${describeKind(raw)} [not-a-node]`
     );
   }
   // Datatype property — a typed scalar carrying its datatype URI.

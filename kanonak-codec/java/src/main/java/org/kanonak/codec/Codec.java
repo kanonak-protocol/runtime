@@ -528,7 +528,7 @@ public final class Codec {
             throw new IllegalArgumentException(
                 "Object property " + prop.predicate() + " expects a reference ({\"$ref\": ...}) "
                     + "or an embedded node (a map), got "
-                    + (raw == null ? "null" : raw.getClass().getSimpleName()));
+                    + (raw == null ? "null" : raw.getClass().getSimpleName()) + " [not-a-node]");
         }
         Carrier carrier = Carrier.of(prop.datatype());
         if (carrier == null) {

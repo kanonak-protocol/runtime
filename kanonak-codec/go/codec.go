@@ -295,7 +295,7 @@ func value(prop Prop, raw interface{}, schema CodecSchema) (canonical.Value, err
 		if !ok {
 			return nil, fmt.Errorf(
 				"codec: object property %s expects a reference ({\"$ref\": ...}) or an "+
-					"embedded node (a map), got %T", prop.Predicate, raw)
+					"embedded node (a map), got %T [not-a-node]", prop.Predicate, raw)
 		}
 		if ref, has := m["$ref"]; has {
 			uri, isStr := ref.(string)
