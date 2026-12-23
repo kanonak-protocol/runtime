@@ -33,7 +33,7 @@ _ERROR_KINDS = (
 )
 
 _UUID_RE = re.compile(
-    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 )
 
 
@@ -275,7 +275,7 @@ class WireWriter(object):
     def uuid(self, s):
         # type: (str) -> WireWriter
         """Hyphenated 8-4-4-4-12 hex, case-insensitive input; emits the 16 bytes."""
-        if not isinstance(s, str) or not _UUID_RE.match(s):
+        if not isinstance(s, str) or not _UUID_RE.fullmatch(s):
             raise WireError.invalid_uuid(
                 '"{0}" is not a hyphenated 8-4-4-4-12 UUID'.format(s)
             )
