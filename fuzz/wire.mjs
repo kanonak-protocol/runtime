@@ -81,7 +81,7 @@ class Wire {
   write() {
     const r = this.random;
     const op = r.pick(WRITES.filter((name) => name !== 'zeros'));
-    if (r.chance(0.0005)) return `zeros:${r.int(65534, 65537)}`;
+    if (r.chance(0.0015)) return `zeros:${r.int(65534, 65537)}`;
     if (op in EDGE_NUMBERS) return `${op}:${r.chance(0.4) ? r.pick(EDGE_NUMBERS[op]) : r.int(0, 256 ** FIXED[op] - 1)}`;
     if (op === 'uuid') return `uuid:x${hex(this.uuid())}`;
     if (op === 'utf8') return `utf8:x${hex(this.text())}`;
