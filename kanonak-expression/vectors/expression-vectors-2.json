@@ -334,6 +334,15 @@
       "expected": 1
     },
     {
+      "id": "isset-false-is-set",
+      "description": "false is a value, not absence",
+      "expr": {
+        "type": "kanonak.org/transformations/IsSet",
+        "checkExpr": { "type": "kanonak.org/transformations/BooleanLiteral", "booleanLiteral": false }
+      },
+      "expected": 1
+    },
+    {
       "id": "isset-nonempty-list-is-set",
       "expr": {
         "type": "kanonak.org/transformations/IsSet",
