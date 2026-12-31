@@ -187,6 +187,17 @@ private func versionedCoordinate(_ uri: String) -> (key: String, version: Coordi
     return ("\(c.publisher)/\(c.package)/\(c.name)", version)
 }
 
+/// Whether a schema key may be the entry `key` names, at some version, told
+/// from its bytes alone: parsing every key of the schema for each value written
+/// at an earlier version made a read's cost grow with it (runtime#160).
+private func mayBeNamed(_ uri: String, _ key: String) -> Bool {
+    let uri = uri.utf8, key = key.utf8
+    guard let slash = key.lastIndex(of: UInt8(ascii: "/")) else { return false }
+    let package = key[..<slash], slashName = key[slash...]
+    return uri.starts(with: package) && uri.dropFirst(package.count).first == UInt8(ascii: "@")
+        && uri.suffix(slashName.count).elementsEqual(slashName)
+}
+
 /// The versionless identity of a coordinate (versioned or not), or nil when
 /// the string is not one.
 private func identityOf(_ uri: String) -> String? {
@@ -219,7 +230,7 @@ func classFor(_ schema: CodecSchema, _ typeUri: String) -> Result<CodecClass, Co
     var readable: (cls: CodecClass, version: CoordinateVersion)?
     var nearest: CoordinateVersion?
     for (uri, cls) in schema.classes {
-        guard let c = versionedCoordinate(uri), spelledAlike(c.key, written.key) else { continue }
+        guard mayBeNamed(uri, written.key), let c = versionedCoordinate(uri), spelledAlike(c.key, written.key) else { continue }
         if isReadableBy(written.version, c.version) {
             if readable.map({ isNewer(c.version, than: $0.version) }) ?? true {
                 readable = (cls: cls, version: c.version)
@@ -348,7 +359,7 @@ public func enumMember(_ ref: String, schema: CodecSchema) -> EnumMemberMatch? {
     var best: (match: EnumMemberMatch, version: CoordinateVersion)?
     for (enumType, e) in enums {
         for (uri, member) in e.members {
-            guard let c = versionedCoordinate(uri), spelledAlike(c.key, written.key) else { continue }
+            guard mayBeNamed(uri, written.key), let c = versionedCoordinate(uri), spelledAlike(c.key, written.key) else { continue }
             guard isReadableBy(written.version, c.version) else { continue }
             if best.map({ isNewer(c.version, than: $0.version) }) ?? true {
                 best = (match: EnumMemberMatch(enumType: enumType, uri: uri, member: member), version: c.version)

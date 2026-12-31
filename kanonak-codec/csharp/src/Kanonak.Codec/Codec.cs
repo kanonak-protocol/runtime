@@ -189,12 +189,15 @@ namespace Kanonak.Codec
             }
             CoordinateVersion w = written.Value.Version.Value;
             string key = KeyOf(written.Value);
+            string packageAt = written.Value.Publisher + "/" + written.Value.Package + "@";
+            string slashName = "/" + written.Value.Name;
 
             CodecClass readable = null;
             CoordinateVersion readableVersion = default;
             CoordinateVersion? nearest = null;
             foreach (var kv in schema.Classes)
             {
+                if (!MayBeNamed(kv.Key, packageAt, slashName)) continue;
                 Coordinate? c = CoordinateOf(kv.Key);
                 if (c?.Version == null || KeyOf(c.Value) != key) continue;
                 CoordinateVersion v = c.Value.Version.Value;
@@ -255,6 +258,14 @@ namespace Kanonak.Codec
             Coordinate? c = CoordinateOf(uri);
             return c == null ? null : KeyOf(c.Value);
         }
+
+        /// <summary>
+        /// Whether a schema key may be an entry of the written one's name, at some version, told from its text alone:
+        /// parsing every key of the schema for each value written at an earlier version made a read's cost grow with
+        /// it (runtime#160).
+        /// </summary>
+        private static bool MayBeNamed(string uri, string packageAt, string slashName) =>
+            uri.EndsWith(slashName, StringComparison.Ordinal) && uri.StartsWith(packageAt, StringComparison.Ordinal);
 
         private static int CompareVersions(CoordinateVersion a, CoordinateVersion b)
         {
@@ -368,6 +379,8 @@ namespace Kanonak.Codec
             if (written?.Version == null) return null;
             CoordinateVersion w = written.Value.Version.Value;
             string key = KeyOf(written.Value);
+            string packageAt = written.Value.Publisher + "/" + written.Value.Package + "@";
+            string slashName = "/" + written.Value.Name;
 
             EnumMemberMatch best = null;
             CoordinateVersion bestVersion = default;
@@ -376,6 +389,7 @@ namespace Kanonak.Codec
                 if (e.Value.Members == null) continue;
                 foreach (var m in e.Value.Members)
                 {
+                    if (!MayBeNamed(m.Key, packageAt, slashName)) continue;
                     Coordinate? c = CoordinateOf(m.Key);
                     if (c?.Version == null || KeyOf(c.Value) != key) continue;
                     CoordinateVersion v = c.Value.Version.Value;

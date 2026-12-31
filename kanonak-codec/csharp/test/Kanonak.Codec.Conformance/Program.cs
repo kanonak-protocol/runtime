@@ -105,6 +105,11 @@ class Program
             passed += compatPassed;
             failed += compatFailed;
 
+            int costFailed = LookupCostFailures();
+            Console.WriteLine($"lookup cost: {2 - costFailed} passed, {costFailed} failed");
+            passed += 2 - costFailed;
+            failed += costFailed;
+
             string numbersPath = FindVectors("codec-vectors-json-numbers.json");
             if (numbersPath == null)
             {
@@ -120,6 +125,40 @@ class Program
 
         Console.WriteLine($"\n{passed} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
+    }
+
+    // A value written at an earlier version is found without parsing every key of the schema (runtime#160). Parsing
+    // allocates and comparing text does not, so the bytes one read allocates say which it was, where a clock would vary.
+    private static int LookupCostFailures()
+    {
+        const int size = 500;
+        string Uri(string version, string name) => $"example.com/large@{version}/{name}";
+        var schema = new CodecSchema();
+        var set = new CodecEnum { TypeUri = Uri("1.5.0", "Set") };
+        schema.Enums[set.TypeUri] = set;
+        for (int i = 0; i < size; i++)
+        {
+            string uri = Uri("1.5.0", "Thing" + i);
+            schema.Classes[uri] = new CodecClass { TypeUri = uri };
+            set.Members[uri] = new CodecEnumMember();
+        }
+        string earlier = Uri("1.4.0", "Thing7");
+        string parent = Uri("1.5.0", "Thing7");
+        var node = new Dictionary<string, object> { ["$type"] = earlier };
+        int failures = 0;
+        void Check(string what, Func<bool> found)
+        {
+            bool ok = found();
+            long before = GC.GetAllocatedBytesForCurrentThread();
+            ok &= found();
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            if (ok && bytes < 32 * size) return;
+            failures++;
+            Console.WriteLine($"FAIL [lookup cost, {what}] found: {ok}, {bytes} bytes allocated to find one of {size}");
+        }
+        Check("class", () => Codec.TypeMatches(node, Uri("1.5.0", "Thing7"), schema));
+        Check("member", () => Codec.EnumMember(schema, earlier) != null);
+        return failures;
     }
 
     // The 0.4.0 multi-typed-subjects file (runtime#10). Beyond the standard

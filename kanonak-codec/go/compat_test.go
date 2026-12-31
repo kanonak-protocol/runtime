@@ -2,6 +2,7 @@ package codec
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
@@ -150,5 +151,34 @@ func TestCodecVectorsCompat(t *testing.T) {
 func TestTypeMatchesRejectsNonCoordinate(t *testing.T) {
 	if _, err := TypeMatches(map[string]interface{}{"$type": "a/b@1.0.0/C"}, "not a coordinate", CodecSchema{}); err == nil {
 		t.Fatalf("expected an error for a non-coordinate class URI")
+	}
+}
+
+// A value written at an earlier version is found without parsing every key of
+// the schema (runtime#160). Parsing allocates and comparing text does not, so
+// the allocations of one read say which it was, where a clock would vary.
+func TestEarlierVersionParsesOnlyItsOwnName(t *testing.T) {
+	const size = 500
+	uri := func(version, name string) string { return "example.com/large@" + version + "/" + name }
+	schema := CodecSchema{Classes: map[string]Class{}, Enums: map[string]Enum{
+		uri("1.5.0", "Set"): {TypeURI: uri("1.5.0", "Set"), Members: map[string]EnumMember{}},
+	}}
+	for i := 0; i < size; i++ {
+		name := fmt.Sprintf("Thing%d", i)
+		schema.Classes[uri("1.5.0", name)] = Class{TypeURI: uri("1.5.0", name)}
+		schema.Enums[uri("1.5.0", "Set")].Members[uri("1.5.0", name)] = EnumMember{}
+	}
+	earlier := uri("1.4.0", "Thing7")
+	if _, err := classFor(schema, earlier); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := LookupEnumMember(schema, earlier); !ok {
+		t.Fatal("the member was not found")
+	}
+	if n := testing.AllocsPerRun(20, func() { _, _ = classFor(schema, earlier) }); n > size/10 {
+		t.Errorf("classFor allocated %v times for one read of %d classes", n, size)
+	}
+	if n := testing.AllocsPerRun(20, func() { _, _ = LookupEnumMember(schema, earlier) }); n > size/10 {
+		t.Errorf("LookupEnumMember allocated %v times for one read of %d members", n, size)
 	}
 }

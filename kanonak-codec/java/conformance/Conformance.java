@@ -70,6 +70,11 @@ public final class Conformance {
             failed += cc[1];
             System.out.println(compatVectors + ": " + cc[0] + " passed, " + cc[1] + " failed");
 
+            int costFailed = lookupCostFailures();
+            passed += 2 - costFailed;
+            failed += costFailed;
+            System.out.println("lookup cost: " + (2 - costFailed) + " passed, " + costFailed + " failed");
+
             String numbersVectors = "../vectors/codec-vectors-json-numbers.json";
             int[] nc = runJsonNumbersFile(numbersVectors);
             passed += nc[0];
@@ -79,6 +84,43 @@ public final class Conformance {
 
         System.out.println("\n" + passed + " passed, " + failed + " failed");
         System.exit(failed == 0 ? 0 : 1);
+    }
+
+    /**
+     * A value written at an earlier version is found without parsing every key of the schema (runtime#160). Parsing
+     * allocates and comparing text does not, so the bytes one read allocates say which it was, where a clock would vary.
+     */
+    static int lookupCostFailures() {
+        int size = 500;
+        Map<String, CodecSchema.CodecClass> classes = new LinkedHashMap<>();
+        Map<String, CodecSchema.CodecEnumMember> members = new LinkedHashMap<>();
+        for (int i = 0; i < size; i++) {
+            String uri = "example.com/large@1.5.0/Thing" + i;
+            classes.put(uri, new CodecSchema.CodecClass(uri, Map.of()));
+            members.put(uri, new CodecSchema.CodecEnumMember(null));
+        }
+        String set = "example.com/large@1.5.0/Set";
+        CodecSchema schema = new CodecSchema(null, null, null, classes, Map.of(set, new CodecSchema.CodecEnum(set, members)));
+        String earlier = "example.com/large@1.4.0/Thing7";
+        Map<String, Object> node = Map.of("$type", earlier);
+        return lookupCostFails("class", size, () -> Codec.typeMatches(node, "example.com/large@1.5.0/Thing7", schema))
+            + lookupCostFails("member", size, () -> Codec.enumMember(schema, earlier) != null);
+    }
+
+    private static int lookupCostFails(String what, int size, java.util.function.BooleanSupplier found) {
+        com.sun.management.ThreadMXBean threads =
+            (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long thread = Thread.currentThread().getId();
+        boolean ok = found.getAsBoolean();
+        long before = threads.getThreadAllocatedBytes(thread);
+        ok &= found.getAsBoolean();
+        long bytes = threads.getThreadAllocatedBytes(thread) - before;
+        if (ok && bytes < 32L * size) {
+            return 0;
+        }
+        System.out.println("FAIL [lookup cost, " + what + "] found: " + ok + ", " + bytes
+            + " bytes allocated to find one of " + size);
+        return 1;
     }
 
     /**
