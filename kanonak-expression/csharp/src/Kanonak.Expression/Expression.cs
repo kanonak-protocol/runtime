@@ -1227,8 +1227,9 @@ namespace Kanonak.Expression
 
         // -- ordered comparisons (unchanged from v1) ---------------------------
 
-        static string IdentityOf(ExprNode node, object ctx, EvalOptions opts)
+        static string IdentityOf(ExprNode comparison, string key, object ctx, EvalOptions opts)
         {
+            ExprNode node = Operand(comparison, key);
             if (node.Type == URI_LITERAL)
             {
                 if (node.Get("refTo") is string s && s.Length > 0) return s;
@@ -1236,7 +1237,10 @@ namespace Kanonak.Expression
             }
             if (opts?.ResolveRef == null)
                 throw Err("No resolveRef supplied for identity leaf '" + node.Type + "'");
-            return opts.ResolveRef(node, ctx);
+            string member = opts.ResolveRef(node, ctx);
+            if (string.IsNullOrEmpty(member))
+                throw Err(comparison.Type + " operand '" + key + "' resolves to nothing: resolveRef gave no member URI for '" + node.Type + "'");
+            return member;
         }
 
         static (double value, string left, string right) FoldOrdered(ExprNode node, object ctx, EvalOptions opts)
@@ -1244,8 +1248,8 @@ namespace Kanonak.Expression
             string typ = node.Type;
             if (!(node.Get("viaProperty") is string via) || via.Length == 0)
                 throw Err(typ + " is missing viaProperty");
-            string left = IdentityOf(Operand(node, "compareLeft"), ctx, opts);
-            string right = IdentityOf(Operand(node, "compareRight"), ctx, opts);
+            string left = IdentityOf(node, "compareLeft", ctx, opts);
+            string right = IdentityOf(node, "compareRight", ctx, opts);
             Dictionary<string, List<string>> closure = null;
             opts?.Closures?.TryGetValue(via, out closure);
             if (closure == null) throw Err("No closure supplied for ordering property '" + via + "'");

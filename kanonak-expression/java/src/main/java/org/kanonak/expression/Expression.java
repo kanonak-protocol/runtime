@@ -829,7 +829,8 @@ public final class Expression {
 
     // -- ordered comparisons (unchanged from v1) ------------------------------
 
-    private static <C> String identityOf(Map<String, Object> node, C ctx, EvalOptions<C> opts) {
+    private static <C> String identityOf(Map<String, Object> comparison, String comparisonType, String key, C ctx, EvalOptions<C> opts) {
+        Map<String, Object> node = operand(comparison, comparisonType, key);
         String typ = typeOf(node);
         if (typ.equals(URI_LITERAL)) {
             Object s = node.get("refTo");
@@ -839,15 +840,19 @@ public final class Expression {
         if (opts == null || opts.resolveRef == null) {
             throw err("No resolveRef supplied for identity leaf '" + typ + "'");
         }
-        return opts.resolveRef.resolve(node, ctx);
+        String member = opts.resolveRef.resolve(node, ctx);
+        if (member == null || member.isEmpty()) {
+            throw err(comparisonType + " operand '" + key + "' resolves to nothing: resolveRef gave no member URI for '" + typ + "'");
+        }
+        return member;
     }
 
     private static <C> Object[] foldOrdered(Map<String, Object> node, String typ, C ctx, EvalOptions<C> opts) {
         Object viaRaw = node.get("viaProperty");
         if (!(viaRaw instanceof String) || ((String) viaRaw).isEmpty()) throw err(typ + " is missing viaProperty");
         String via = (String) viaRaw;
-        String left = identityOf(operand(node, typ, "compareLeft"), ctx, opts);
-        String right = identityOf(operand(node, typ, "compareRight"), ctx, opts);
+        String left = identityOf(node, typ, "compareLeft", ctx, opts);
+        String right = identityOf(node, typ, "compareRight", ctx, opts);
         Map<String, List<String>> closure = (opts == null || opts.closures == null) ? null : opts.closures.get(via);
         if (closure == null) throw err("No closure supplied for ordering property '" + via + "'");
         double value;

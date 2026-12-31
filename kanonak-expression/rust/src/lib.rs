@@ -1177,10 +1177,13 @@ pub fn normalize(text: &str, kind: NormalizeKind) -> String {
 // ---------------------------------------------------------------------------
 
 fn identity_of<C>(
-    node: &Json,
+    comparison: &Json,
+    comparison_type: &str,
+    key: &str,
     ctx: &mut C,
     options: Option<&EvalOptions<'_, C>>,
 ) -> Result<String, ExpressionError> {
+    let node = operand(comparison, comparison_type, key)?;
     let typ = node_type(node)?;
     if typ == URI_LITERAL {
         return match node.get("refTo") {
@@ -1189,7 +1192,15 @@ fn identity_of<C>(
         };
     }
     match options.and_then(|o| o.resolve_ref) {
-        Some(rr) => rr(node, ctx),
+        Some(rr) => {
+            let member = rr(node, ctx)?;
+            if member.is_empty() {
+                return err(format!(
+                    "{comparison_type} operand '{key}' resolves to nothing: resolveRef gave no member URI for '{typ}'"
+                ));
+            }
+            Ok(member)
+        }
         None => err(format!("No resolveRef supplied for identity leaf '{typ}'")),
     }
 }
@@ -1204,8 +1215,8 @@ fn fold_ordered<C>(
         Some(v) if !v.is_empty() => v,
         _ => return err(format!("{typ} is missing viaProperty")),
     };
-    let left = identity_of(operand(node, typ, "compareLeft")?, ctx, options)?;
-    let right = identity_of(operand(node, typ, "compareRight")?, ctx, options)?;
+    let left = identity_of(node, typ, "compareLeft", ctx, options)?;
+    let right = identity_of(node, typ, "compareRight", ctx, options)?;
     let closure = match options.and_then(|o| o.closures).and_then(|c| c.get(via)) {
         Some(c) => c,
         None => return err(format!("No closure supplied for ordering property '{via}'")),

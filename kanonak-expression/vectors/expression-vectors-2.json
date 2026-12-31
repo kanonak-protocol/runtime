@@ -3659,6 +3659,46 @@
       "description": "NaN stays NaN beside an infinity too, which it doesn't equal: a language's own function may give the infinity instead",
       "expr": {"type": "kanonak.org/transformations/Equals", "compareLeft": {"type": "kanonak.org/math/Clip", "clipValue": {"type": "kanonak.org/transformations/Subtract", "arithLeft": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}, "arithRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}}}, "clipLower": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}, "clipUpper": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}}, "compareRight": {"type": "kanonak.org/transformations/Multiply", "arithLeft": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "1e200"}, "arithRight": {"type": "kanonak.org/transformations/DecimalLiteral", "decimalLiteral": "-1e200"}}},
       "expected": 0
+    },
+    {
+      "id": "is-at-least-both-operands-empty-errors",
+      "description": "Two operands that resolve to nothing are no member at all, never the same one, so IsAtLeast doesn't say yes",
+      "expr": {"type": "kanonak.org/transformations/IsAtLeast", "viaProperty": "example.org/severity/dominates", "compareLeft": {"type": "kanonak.org/transformations/VarRef", "varName": "observed"}, "compareRight": {"type": "kanonak.org/transformations/VarRef", "varName": "required"}},
+      "closures": {"example.org/severity/dominates": {"example.org/severity/error": ["example.org/severity/warn", "example.org/severity/info"], "example.org/severity/warn": ["example.org/severity/info"]}},
+      "refEnv": {"observed": "", "required": ""},
+      "expectError": true
+    },
+    {
+      "id": "is-at-least-both-operands-null-errors",
+      "description": "The same where resolveRef gives nothing at all, which not every language's can",
+      "expr": {"type": "kanonak.org/transformations/IsAtLeast", "viaProperty": "example.org/severity/dominates", "compareLeft": {"type": "kanonak.org/transformations/VarRef", "varName": "observed"}, "compareRight": {"type": "kanonak.org/transformations/VarRef", "varName": "required"}},
+      "closures": {"example.org/severity/dominates": {"example.org/severity/error": ["example.org/severity/warn", "example.org/severity/info"], "example.org/severity/warn": ["example.org/severity/info"]}},
+      "refEnv": {"observed": null, "required": null},
+      "expectError": true
+    },
+    {
+      "id": "is-at-least-empty-left-errors",
+      "description": "One operand that resolves to nothing is an error, never a quiet no",
+      "expr": {"type": "kanonak.org/transformations/IsAtLeast", "viaProperty": "example.org/severity/dominates", "compareLeft": {"type": "kanonak.org/transformations/VarRef", "varName": "observed"}, "compareRight": {"type": "kanonak.org/transformations/UriLiteral", "refTo": "example.org/severity/warn"}},
+      "closures": {"example.org/severity/dominates": {"example.org/severity/error": ["example.org/severity/warn", "example.org/severity/info"], "example.org/severity/warn": ["example.org/severity/info"]}},
+      "refEnv": {"observed": ""},
+      "expectError": true
+    },
+    {
+      "id": "is-at-least-empty-right-errors",
+      "description": "The same on the other side",
+      "expr": {"type": "kanonak.org/transformations/IsAtLeast", "viaProperty": "example.org/severity/dominates", "compareLeft": {"type": "kanonak.org/transformations/UriLiteral", "refTo": "example.org/severity/warn"}, "compareRight": {"type": "kanonak.org/transformations/VarRef", "varName": "required"}},
+      "closures": {"example.org/severity/dominates": {"example.org/severity/error": ["example.org/severity/warn", "example.org/severity/info"], "example.org/severity/warn": ["example.org/severity/info"]}},
+      "refEnv": {"required": ""},
+      "expectError": true
+    },
+    {
+      "id": "dominates-both-operands-empty-errors",
+      "description": "Dominates would answer no for two empty operands, and a Not above it yes",
+      "expr": {"type": "kanonak.org/transformations/Not", "operand": {"type": "kanonak.org/transformations/Dominates", "viaProperty": "example.org/severity/dominates", "compareLeft": {"type": "kanonak.org/transformations/VarRef", "varName": "observed"}, "compareRight": {"type": "kanonak.org/transformations/VarRef", "varName": "required"}}},
+      "closures": {"example.org/severity/dominates": {"example.org/severity/error": ["example.org/severity/warn", "example.org/severity/info"], "example.org/severity/warn": ["example.org/severity/info"]}},
+      "refEnv": {"observed": "", "required": ""},
+      "expectError": true
     }
   ]
 }
