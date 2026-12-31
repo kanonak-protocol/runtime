@@ -829,13 +829,21 @@ public final class Expression {
 
     // -- ordered comparisons (unchanged from v1) ------------------------------
 
-    private static <C> String identityOf(Map<String, Object> comparison, String comparisonType, String key, C ctx, EvalOptions<C> opts) {
+    private static <C> String identityOf(Map<String, Object> comparison, String comparisonType, String key, C ctx, EvalOptions<C> opts, List<Frame> frames) {
         Map<String, Object> node = operand(comparison, comparisonType, key);
         String typ = typeOf(node);
         if (typ.equals(URI_LITERAL)) {
             Object s = node.get("refTo");
             if (!(s instanceof String) || ((String) s).isEmpty()) throw err("UriLiteral is missing refTo");
             return (String) s;
+        }
+        if (typ.equals(TX + "/VarRef") && node.get("varName") instanceof String) {
+            String name = (String) node.get("varName");
+            Object bound = boundValue(frames, name);
+            if (bound instanceof Ref && ((Ref) bound).uri != null && !((Ref) bound).uri.isEmpty()) return ((Ref) bound).uri;
+            if (bound != null) {
+                throw err(comparisonType + " operand '" + key + "' is the loop variable '" + name + "', whose value is no reference");
+            }
         }
         if (opts == null || opts.resolveRef == null) {
             throw err("No resolveRef supplied for identity leaf '" + typ + "'");
@@ -847,12 +855,12 @@ public final class Expression {
         return member;
     }
 
-    private static <C> Object[] foldOrdered(Map<String, Object> node, String typ, C ctx, EvalOptions<C> opts) {
+    private static <C> Object[] foldOrdered(Map<String, Object> node, String typ, C ctx, EvalOptions<C> opts, List<Frame> frames) {
         Object viaRaw = node.get("viaProperty");
         if (!(viaRaw instanceof String) || ((String) viaRaw).isEmpty()) throw err(typ + " is missing viaProperty");
         String via = (String) viaRaw;
-        String left = identityOf(node, typ, "compareLeft", ctx, opts);
-        String right = identityOf(node, typ, "compareRight", ctx, opts);
+        String left = identityOf(node, typ, "compareLeft", ctx, opts, frames);
+        String right = identityOf(node, typ, "compareRight", ctx, opts, frames);
         Map<String, List<String>> closure = (opts == null || opts.closures == null) ? null : opts.closures.get(via);
         if (closure == null) throw err("No closure supplied for ordering property '" + via + "'");
         double value;
@@ -1162,7 +1170,7 @@ public final class Expression {
         }
 
         if (typ.equals(IS_AT_LEAST) || typ.equals(DOMINATES)) {
-            return foldOrdered(node, typ, ctx, options)[0];
+            return foldOrdered(node, typ, ctx, options, frames)[0];
         }
 
         if (isListFold(typ)) {
@@ -1345,7 +1353,7 @@ public final class Expression {
         }
 
         if (typ.equals(IS_AT_LEAST) || typ.equals(DOMINATES)) {
-            Object[] r = foldOrdered(node, typ, ctx, options);
+            Object[] r = foldOrdered(node, typ, ctx, options, frames);
             return new TraceNode(typ, r[0], new ArrayList<>(), (String) r[1], (String) r[2]);
         }
 

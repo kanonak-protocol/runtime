@@ -1326,7 +1326,7 @@ func operand(node Node, key string) Node {
 	return Node(v)
 }
 
-func identityOf(comparison Node, key string, ctx interface{}, opts *Options) string {
+func identityOf(comparison Node, key string, ctx interface{}, opts *Options, frames []frame) string {
 	node := operand(comparison, key)
 	if node.Type() == uriLiteral {
 		s, ok := node["refTo"].(string)
@@ -1334,6 +1334,15 @@ func identityOf(comparison Node, key string, ctx interface{}, opts *Options) str
 			raise("UriLiteral is missing refTo")
 		}
 		return s
+	}
+	if name, ok := node["varName"].(string); ok && node.Type() == tx+"/VarRef" {
+		if bound, ok := boundValue(frames, name); ok {
+			ref, isRef := bound.(Ref)
+			if !isRef || ref.URI == "" {
+				raise("%s operand '%s' is the loop variable '%s', whose value is no reference", comparison.Type(), key, name)
+			}
+			return ref.URI
+		}
 	}
 	if opts == nil || opts.ResolveRef == nil {
 		raise("No resolveRef supplied for identity leaf '%s'", node.Type())
@@ -1345,14 +1354,14 @@ func identityOf(comparison Node, key string, ctx interface{}, opts *Options) str
 	return member
 }
 
-func foldOrdered(node Node, ctx interface{}, opts *Options) (value float64, left, right string) {
+func foldOrdered(node Node, ctx interface{}, opts *Options, frames []frame) (value float64, left, right string) {
 	typ := node.Type()
 	via, ok := node["viaProperty"].(string)
 	if !ok || via == "" {
 		raise("%s is missing viaProperty", typ)
 	}
-	left = identityOf(node, "compareLeft", ctx, opts)
-	right = identityOf(node, "compareRight", ctx, opts)
+	left = identityOf(node, "compareLeft", ctx, opts, frames)
+	right = identityOf(node, "compareRight", ctx, opts, frames)
 	var closure map[string][]string
 	if opts != nil && opts.Closures != nil {
 		closure = opts.Closures[via]
@@ -1502,7 +1511,7 @@ func evalNode(node Node, ctx interface{}, resolve Resolve, opts *Options, frames
 	}
 
 	if typ == opIsAtLeast || typ == opDominates {
-		v, _, _ := foldOrdered(node, ctx, opts)
+		v, _, _ := foldOrdered(node, ctx, opts, frames)
 		return v
 	}
 
@@ -1736,7 +1745,7 @@ func explainPanic(node Node, ctx interface{}, resolve Resolve, opts *Options, fr
 	}
 
 	if typ == opIsAtLeast || typ == opDominates {
-		v, l, r := foldOrdered(node, ctx, opts)
+		v, l, r := foldOrdered(node, ctx, opts, frames)
 		return &TraceNode{Type: typ, Value: v, LeftRef: l, RightRef: r, HasRefs: true}
 	}
 

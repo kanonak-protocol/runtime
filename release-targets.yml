@@ -135,7 +135,8 @@ meta:
   # Swift's code is unchanged.
   # 3.14.0: expression 1.11.0, whose KanonakExpression refuses an operand of
   # IsAtLeast or Dominates that resolves to nothing, where two of them counted as
-  # the same member (kanonak-protocol/runtime#164).
+  # the same member, and compares an enclosing loop's variable as the member it's
+  # bound to (kanonak-protocol/runtime#164).
   swift_package_version: "3.14.0"
   # GitHub Actions OIDC (no stored token) is preferred where supported. A workflow
   # using OIDC needs:  permissions: { id-token: write, contents: read, attestations: write }

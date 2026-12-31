@@ -954,7 +954,7 @@ def normalize(text: str, kind: NormalizeKind) -> str:
 # ---------------------------------------------------------------------------
 
 def _identity_of(
-    comparison: ExprNode, comparison_type: str, key: str, ctx: Any, options: Optional[EvalOptions]
+    comparison: ExprNode, comparison_type: str, key: str, ctx: Any, options: Optional[EvalOptions], frames: Frames
 ) -> str:
     node = _operand(comparison, comparison_type, key)
     typ = node.get("type")
@@ -963,6 +963,15 @@ def _identity_of(
         if not isinstance(ref, str) or not ref:
             raise ExpressionError("UriLiteral is missing refTo")
         return ref
+    name = node.get("varName")
+    if typ == f"{TX}/VarRef" and isinstance(name, str):
+        bound = _bound_value(frames, name)
+        if bound is not None:
+            if not isinstance(bound, Ref) or not bound.ref:
+                raise ExpressionError(
+                    f"{comparison_type} operand '{key}' is the loop variable '{name}', whose value is no reference"
+                )
+            return bound.ref
     if options is None or options.resolve_ref is None:
         raise ExpressionError(f"No resolveRef supplied for identity leaf '{typ}'")
     member = options.resolve_ref(node, ctx)
@@ -974,13 +983,13 @@ def _identity_of(
 
 
 def _fold_ordered(
-    node: ExprNode, typ: str, ctx: Any, options: Optional[EvalOptions]
+    node: ExprNode, typ: str, ctx: Any, options: Optional[EvalOptions], frames: Frames
 ) -> Tuple[float, str, str]:
     via = node.get("viaProperty")
     if not isinstance(via, str) or not via:
         raise ExpressionError(f"{typ} is missing viaProperty")
-    left = _identity_of(node, typ, "compareLeft", ctx, options)
-    right = _identity_of(node, typ, "compareRight", ctx, options)
+    left = _identity_of(node, typ, "compareLeft", ctx, options, frames)
+    right = _identity_of(node, typ, "compareRight", ctx, options, frames)
     closure = None if options is None or options.closures is None else options.closures.get(via)
     if closure is None:
         raise ExpressionError(f"No closure supplied for ordering property '{via}'")
@@ -1122,7 +1131,7 @@ def _go(
         return _bool(not _truthy(_require_num(x, typ)))
 
     if typ in (_IS_AT_LEAST, _DOMINATES):
-        value, _, _ = _fold_ordered(node, typ, ctx, options)
+        value, _, _ = _fold_ordered(node, typ, ctx, options, frames)
         return value
 
     if typ in _LIST_FOLDS:
@@ -1318,7 +1327,7 @@ def _trace(
         return TraceNode(typ, _bool(not _truthy(_require_num(x.value, typ))), [x])
 
     if typ in (_IS_AT_LEAST, _DOMINATES):
-        value, left, right = _fold_ordered(node, typ, ctx, options)
+        value, left, right = _fold_ordered(node, typ, ctx, options, frames)
         return TraceNode(typ, value, [], left, right)
 
     if typ in _LIST_FOLDS:

@@ -1227,13 +1227,20 @@ namespace Kanonak.Expression
 
         // -- ordered comparisons (unchanged from v1) ---------------------------
 
-        static string IdentityOf(ExprNode comparison, string key, object ctx, EvalOptions opts)
+        static string IdentityOf(ExprNode comparison, string key, object ctx, EvalOptions opts, List<Frame> frames)
         {
             ExprNode node = Operand(comparison, key);
             if (node.Type == URI_LITERAL)
             {
                 if (node.Get("refTo") is string s && s.Length > 0) return s;
                 throw Err("UriLiteral is missing refTo");
+            }
+            if (node.Type == TX + "/VarRef" && node.Get("varName") is string name)
+            {
+                var bound = BoundValue(frames, name);
+                if (bound is Ref loop && !string.IsNullOrEmpty(loop.Uri)) return loop.Uri;
+                if (bound != null)
+                    throw Err(comparison.Type + " operand '" + key + "' is the loop variable '" + name + "', whose value is no reference");
             }
             if (opts?.ResolveRef == null)
                 throw Err("No resolveRef supplied for identity leaf '" + node.Type + "'");
@@ -1243,13 +1250,13 @@ namespace Kanonak.Expression
             return member;
         }
 
-        static (double value, string left, string right) FoldOrdered(ExprNode node, object ctx, EvalOptions opts)
+        static (double value, string left, string right) FoldOrdered(ExprNode node, object ctx, EvalOptions opts, List<Frame> frames)
         {
             string typ = node.Type;
             if (!(node.Get("viaProperty") is string via) || via.Length == 0)
                 throw Err(typ + " is missing viaProperty");
-            string left = IdentityOf(node, "compareLeft", ctx, opts);
-            string right = IdentityOf(node, "compareRight", ctx, opts);
+            string left = IdentityOf(node, "compareLeft", ctx, opts, frames);
+            string right = IdentityOf(node, "compareRight", ctx, opts, frames);
             Dictionary<string, List<string>> closure = null;
             opts?.Closures?.TryGetValue(via, out closure);
             if (closure == null) throw Err("No closure supplied for ordering property '" + via + "'");
@@ -1391,7 +1398,7 @@ namespace Kanonak.Expression
 
             if (typ == IS_AT_LEAST || typ == DOMINATES)
             {
-                return FoldOrdered(node, ctx, options).value;
+                return FoldOrdered(node, ctx, options, frames).value;
             }
 
             if (IsListFold(typ))
@@ -1703,7 +1710,7 @@ namespace Kanonak.Expression
 
             if (typ == IS_AT_LEAST || typ == DOMINATES)
             {
-                var r = FoldOrdered(node, ctx, options);
+                var r = FoldOrdered(node, ctx, options, frames);
                 return new TraceNode { Type = typ, Value = r.value, LeftRef = r.left, RightRef = r.right };
             }
 
