@@ -165,6 +165,50 @@
           }
         }
       }
+    },
+    "several-versions": {
+      "typePredicate": "kanonak.org/core-rdf@1.1.0/type",
+      "labelPredicate": "kanonak.org/core-rdf@1.1.0/label",
+      "packageTypeUri": "kanonak.org/core-kanonak@2.2.0/Package",
+      "classes": {
+        "example.com/several@1.5.0/Shape": {
+          "typeUri": "example.com/several@1.5.0/Shape",
+          "props": {},
+          "ancestors": [
+            "example.com/several@1.0.0/From150"
+          ]
+        },
+        "example.com/several@1.7.0/Shape": {
+          "typeUri": "example.com/several@1.7.0/Shape",
+          "props": {},
+          "ancestors": [
+            "example.com/several@1.0.0/From170"
+          ]
+        },
+        "example.com/several@1.6.0/Shape": {
+          "typeUri": "example.com/several@1.6.0/Shape",
+          "props": {},
+          "ancestors": [
+            "example.com/several@1.0.0/From160"
+          ]
+        }
+      },
+      "enums": {
+        "example.com/several@1.5.0/Colour": {
+          "typeUri": "example.com/several@1.5.0/Colour",
+          "members": {
+            "example.com/several@1.5.0/red": {
+              "label": "Red at 1.5.0"
+            },
+            "example.com/several@1.7.0/red": {
+              "label": "Red at 1.7.0"
+            },
+            "example.com/several@1.6.0/red": {
+              "label": "Red at 1.6.0"
+            }
+          }
+        }
+      }
     }
   },
   "deserializeCases": [
@@ -516,6 +560,56 @@
       "classUri": "example.com/vocab@5.1.0/Application",
       "why": "5 with a mark after it is no number, so the type names no version",
       "expected": false
+    },
+    {
+      "id": "several-versions-140-is-150",
+      "schema": "several-versions",
+      "node": {
+        "$type": "example.com/several@1.4.0/Shape"
+      },
+      "classUri": "example.com/several@1.0.0/From150",
+      "why": "of the versions that can read it, the newest is chosen, wherever it stands in the schema",
+      "expected": false
+    },
+    {
+      "id": "several-versions-140-is-160",
+      "schema": "several-versions",
+      "node": {
+        "$type": "example.com/several@1.4.0/Shape"
+      },
+      "classUri": "example.com/several@1.0.0/From160",
+      "why": "of the versions that can read it, the newest is chosen, wherever it stands in the schema",
+      "expected": false
+    },
+    {
+      "id": "several-versions-140-is-170",
+      "schema": "several-versions",
+      "node": {
+        "$type": "example.com/several@1.4.0/Shape"
+      },
+      "classUri": "example.com/several@1.0.0/From170",
+      "why": "of the versions that can read it, the newest is chosen, wherever it stands in the schema",
+      "expected": true
+    },
+    {
+      "id": "several-versions-164-is-160",
+      "schema": "several-versions",
+      "node": {
+        "$type": "example.com/several@1.6.4/Shape"
+      },
+      "classUri": "example.com/several@1.0.0/From160",
+      "why": "of the versions that can read it, the newest is chosen, wherever it stands in the schema",
+      "expected": false
+    },
+    {
+      "id": "several-versions-164-is-170",
+      "schema": "several-versions",
+      "node": {
+        "$type": "example.com/several@1.6.4/Shape"
+      },
+      "classUri": "example.com/several@1.0.0/From170",
+      "why": "of the versions that can read it, the newest is chosen, wherever it stands in the schema",
+      "expected": true
     }
   ],
   "enumMemberCases": [
@@ -586,6 +680,24 @@
         "uri": "example.com/cafes@1.0.0/dor\u00e9",
         "label": "Dor\u00e9"
       }
+    },
+    {
+      "id": "several-versions-member",
+      "schema": "several-versions",
+      "ref": "example.com/several@1.4.0/red",
+      "why": "of the versions that can read it, the newest is chosen, wherever it stands in the schema",
+      "expected": {
+        "enumType": "example.com/several@1.5.0/Colour",
+        "uri": "example.com/several@1.7.0/red",
+        "label": "Red at 1.7.0"
+      }
+    },
+    {
+      "id": "several-versions-newer-member",
+      "schema": "several-versions",
+      "ref": "example.com/several@1.8.0/red",
+      "why": "none of the versions can read it",
+      "expected": null
     }
   ],
   "hashCases": [

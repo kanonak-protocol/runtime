@@ -266,6 +266,18 @@ def _key_of(c: Coordinate) -> str:
     return f"{c.publisher}/{c.package}/{c.name}"
 
 
+def _may_be_named(uri: Any, written: Coordinate) -> bool:
+    """Whether a schema key may be an entry of ``written``'s name, at some
+    version, told from its text alone: parsing every key of the schema for each
+    value written at an earlier version made a read's cost grow with it
+    (runtime#160)."""
+    return (
+        isinstance(uri, str)
+        and uri.endswith(f"/{written.name}")
+        and uri.startswith(f"{written.publisher}/{written.package}@")
+    )
+
+
 def _version_tuple(v: CoordinateVersion) -> "tuple[int, int, int]":
     return (v.major, v.minor, v.patch)
 
@@ -317,6 +329,8 @@ def _class_for(schema: Dict[str, Any], type_uri: Any) -> Dict[str, Any]:
     readable_version: Optional[CoordinateVersion] = None
     nearest: Optional[CoordinateVersion] = None
     for uri, cls in classes.items():
+        if not _may_be_named(uri, written):
+            continue
         c = _coordinate_of(uri)
         if c is None or c.version is None or _key_of(c) != key:
             continue
@@ -423,6 +437,8 @@ def enum_member(schema: Dict[str, Any], ref: str) -> Optional[EnumMemberMatch]:
     best_version: Optional[CoordinateVersion] = None
     for enum_type, en in enums.items():
         for uri, member in en["members"].items():
+            if not _may_be_named(uri, written):
+                continue
             c = _coordinate_of(uri)
             if c is None or c.version is None or _key_of(c) != key:
                 continue

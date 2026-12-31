@@ -188,6 +188,16 @@ fn versioned_coordinate(uri: &str) -> Option<(String, CoordinateVersion)> {
     Some((format!("{}/{}/{}", c.publisher, c.package, c.name), version))
 }
 
+/// Whether a schema key may be the entry `key` names, at some version, told
+/// from its text alone: parsing every key of the schema for each value written
+/// at an earlier version made a read's cost grow with it (runtime#160).
+fn may_be_named(uri: &str, key: &str) -> bool {
+    key.rsplit_once('/').is_some_and(|(package, name)| {
+        uri.strip_prefix(package).is_some_and(|rest| rest.starts_with('@'))
+            && uri.strip_suffix(name).is_some_and(|rest| rest.ends_with('/'))
+    })
+}
+
 /// The versionless identity of a coordinate (versioned or not), or `None`
 /// when the string is not one.
 fn identity_of(uri: &str) -> Option<String> {
@@ -228,7 +238,7 @@ fn class_for<'a>(
 
     let mut readable: Option<(&'a str, &'a Json, CoordinateVersion)> = None;
     let mut nearest: Option<CoordinateVersion> = None;
-    for (uri, cls) in classes.iter() {
+    for (uri, cls) in classes.iter().filter(|(uri, _)| may_be_named(uri, &key)) {
         let version = match versioned_coordinate(uri) {
             Some((k, v)) if k == key => v,
             _ => continue,
@@ -425,7 +435,7 @@ pub fn enum_member(schema: &Json, reference: &str) -> Option<EnumMemberMatch> {
             Some(members) => members,
             None => continue,
         };
-        for (uri, member) in members.iter() {
+        for (uri, member) in members.iter().filter(|(uri, _)| may_be_named(uri, &key)) {
             let version = match versioned_coordinate(uri) {
                 Some((k, v)) if k == key => v,
                 _ => continue,

@@ -623,6 +623,25 @@ func keyOf(c canonical.Coordinate) string {
 	return c.Publisher + "/" + c.Package + "/" + c.Name
 }
 
+// mayBeNamed reports whether a schema key may be an entry of written's name, at
+// some version, told from its text alone: parsing every key of the schema for
+// each value written at an earlier version made a read's cost grow with it
+// (runtime#160).
+func mayBeNamed(uri string, written canonical.Coordinate) bool {
+	rest, ok := strings.CutPrefix(uri, written.Publisher)
+	if ok {
+		rest, ok = strings.CutPrefix(rest, "/")
+	}
+	if ok {
+		rest, ok = strings.CutPrefix(rest, written.Package)
+	}
+	if !ok || !strings.HasPrefix(rest, "@") {
+		return false
+	}
+	rest, ok = strings.CutSuffix(rest, written.Name)
+	return ok && strings.HasSuffix(rest, "/")
+}
+
 func compareVersions(a, b canonical.CoordinateVersion) int {
 	switch {
 	case a.Major != b.Major:
@@ -661,6 +680,9 @@ func classFor(schema CodecSchema, typeURI string) (Class, error) {
 	var readable Class
 	var readableVersion, nearest *canonical.CoordinateVersion
 	for uri, cls := range schema.Classes {
+		if !mayBeNamed(uri, written) {
+			continue
+		}
 		c, ok := coordinateOf(uri)
 		if !ok || c.Version == nil || keyOf(c) != key {
 			continue
@@ -813,6 +835,9 @@ func LookupEnumMember(schema CodecSchema, ref string) (EnumMemberMatch, bool) {
 	var bestVersion *canonical.CoordinateVersion
 	for enumType, e := range schema.Enums {
 		for uri, member := range e.Members {
+			if !mayBeNamed(uri, written) {
+				continue
+			}
 			c, ok := coordinateOf(uri)
 			if !ok || c.Version == nil || keyOf(c) != key {
 				continue

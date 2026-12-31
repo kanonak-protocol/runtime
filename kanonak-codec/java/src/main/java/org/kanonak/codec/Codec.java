@@ -202,11 +202,16 @@ public final class Codec {
             return new ClassMatch(null, "no schema for type " + typeUri + " [unknown-type]");
         }
         String key = keyOf(written);
+        String packageAt = written.publisher() + "/" + written.packageName() + "@";
+        String slashName = "/" + written.name();
 
         CodecClass readable = null;
         Coordinate.Version readableVersion = null;
         Coordinate.Version nearest = null;
         for (Map.Entry<String, CodecClass> e : schema.classes().entrySet()) {
+            if (!mayBeNamed(e.getKey(), packageAt, slashName)) {
+                continue;
+            }
             Coordinate c = coordinateOf(e.getKey());
             if (c == null || c.version() == null || !keyOf(c).equals(key)) {
                 continue;
@@ -265,6 +270,15 @@ public final class Codec {
     private static String keyOf(String uri) {
         Coordinate c = coordinateOf(uri);
         return c == null ? null : keyOf(c);
+    }
+
+    /**
+     * Whether a schema key may be an entry of the written one's name, at some version, told from its text alone:
+     * parsing every key of the schema for each value written at an earlier version made a read's cost grow with it
+     * (runtime#160).
+     */
+    private static boolean mayBeNamed(String uri, String packageAt, String slashName) {
+        return uri != null && uri.endsWith(slashName) && uri.startsWith(packageAt);
     }
 
     private static int compareVersions(Coordinate.Version a, Coordinate.Version b) {
@@ -395,10 +409,15 @@ public final class Codec {
             return null;
         }
         String key = keyOf(written);
+        String packageAt = written.publisher() + "/" + written.packageName() + "@";
+        String slashName = "/" + written.name();
         EnumMemberMatch best = null;
         Coordinate.Version bestVersion = null;
         for (Map.Entry<String, CodecEnum> e : schema.enums().entrySet()) {
             for (Map.Entry<String, CodecEnumMember> m : e.getValue().members().entrySet()) {
+                if (!mayBeNamed(m.getKey(), packageAt, slashName)) {
+                    continue;
+                }
                 Coordinate c = coordinateOf(m.getKey());
                 if (c == null || c.version() == null || !keyOf(c).equals(key)) {
                     continue;

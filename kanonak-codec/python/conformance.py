@@ -13,6 +13,7 @@ from decimal import Decimal
 _HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_HERE, "..", "..", "kanonak-canonical", "python"))
 
+import kanonak_codec  # noqa: E402
 from kanonak_codec import (  # noqa: E402
     canonical_form,
     content_hash,
@@ -608,6 +609,40 @@ def run_typed_decimals(vectors: str) -> "tuple[int, int]":
     return passed, failed
 
 
+def run_lookup_cost() -> "tuple[int, int]":
+    """A value written at an earlier version is found without parsing every key
+    of the schema (runtime#160). It counts the coordinates parsed, since a clock
+    would vary."""
+    size = 500
+    classes = {f"example.com/large@1.5.0/Thing{i}": {"typeUri": "", "props": {}} for i in range(size)}
+    schema = {"classes": classes, "enums": {"example.com/large@1.5.0/Set": {"members": dict.fromkeys(classes, {})}}}
+    earlier = "example.com/large@1.4.0/Thing7"
+    parsed = []
+    parse = kanonak_codec._coordinate_of
+
+    def counting(uri):
+        parsed.append(uri)
+        return parse(uri)
+
+    passed = failed = 0
+    kanonak_codec._coordinate_of = counting
+    try:
+        for what, found in (
+            ("class", lambda: kanonak_codec.deserialize({"$type": earlier}, schema) is not None),
+            ("member", lambda: kanonak_codec.enum_member(schema, earlier) is not None),
+        ):
+            parsed.clear()
+            if found() and 0 < len(parsed) < size / 10:
+                passed += 1
+            else:
+                failed += 1
+                print(f"FAIL [lookup cost, {what}] parsed {len(parsed)} coordinates to find one of {size}")
+    finally:
+        kanonak_codec._coordinate_of = parse
+    print(f"lookup cost: {passed} passed, {failed} failed")
+    return passed, failed
+
+
 def main() -> int:
     passed = 0
     failed = 0
@@ -629,6 +664,10 @@ def main() -> int:
     failed += f
 
     p, f = run_compat_file(COMPAT_VECTOR_FILE)
+    passed += p
+    failed += f
+
+    p, f = run_lookup_cost()
     passed += p
     failed += f
 
