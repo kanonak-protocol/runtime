@@ -539,8 +539,11 @@ the meaning of persisted rules.
 - **Unrelated members yield false, not an error** — the fail-closed direction
   for a predicate.
 - Operand leaves: `UriLiteral` is kernel-known (its `refTo` IS the identity,
-  as a literal's value is its number); any other leaf goes to the caller's
-  `resolveRef(node, ctx)` — the identity-domain mirror of `resolve`.
+  as a literal's value is its number), and so is a `VarRef` naming an enclosing
+  loop's variable, which is the member it's bound to, innermost loop first
+  (1.11.0). One bound to a value that's no reference is an error. Any other leaf
+  goes to the caller's `resolveRef(node, ctx)` — the identity-domain mirror of
+  `resolve`.
 - **An operand that resolves to nothing is an error** naming it, whether
   `resolveRef` gave nothing or an empty text (1.11.0). Two of them would
   otherwise be the same member, so a name mistyped on both sides would satisfy

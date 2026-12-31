@@ -1182,6 +1182,7 @@ fn identity_of<C>(
     key: &str,
     ctx: &mut C,
     options: Option<&EvalOptions<'_, C>>,
+    frames: &Frames,
 ) -> Result<String, ExpressionError> {
     let node = operand(comparison, comparison_type, key)?;
     let typ = node_type(node)?;
@@ -1190,6 +1191,19 @@ fn identity_of<C>(
             Some(Json::String(s)) if !s.is_empty() => Ok(s.clone()),
             _ => err("UriLiteral is missing refTo"),
         };
+    }
+    if typ == "kanonak.org/transformations/VarRef" {
+        if let Some(name) = node.get("varName").and_then(Json::as_str) {
+            match bound_value(frames, name) {
+                Some(EvalValue::Ref(member)) if !member.is_empty() => return Ok(member),
+                Some(_) => {
+                    return err(format!(
+                        "{comparison_type} operand '{key}' is the loop variable '{name}', whose value is no reference"
+                    ))
+                }
+                None => {}
+            }
+        }
     }
     match options.and_then(|o| o.resolve_ref) {
         Some(rr) => {
@@ -1210,13 +1224,14 @@ fn fold_ordered<C>(
     typ: &str,
     ctx: &mut C,
     options: Option<&EvalOptions<'_, C>>,
+    frames: &Frames,
 ) -> Result<(f64, String, String), ExpressionError> {
     let via = match node.get("viaProperty").and_then(Json::as_str) {
         Some(v) if !v.is_empty() => v,
         _ => return err(format!("{typ} is missing viaProperty")),
     };
-    let left = identity_of(node, typ, "compareLeft", ctx, options)?;
-    let right = identity_of(node, typ, "compareRight", ctx, options)?;
+    let left = identity_of(node, typ, "compareLeft", ctx, options, frames)?;
+    let right = identity_of(node, typ, "compareRight", ctx, options, frames)?;
     let closure = match options.and_then(|o| o.closures).and_then(|c| c.get(via)) {
         Some(c) => c,
         None => return err(format!("No closure supplied for ordering property '{via}'")),
@@ -1396,7 +1411,7 @@ fn go<C>(
     }
 
     if typ == IS_AT_LEAST || typ == DOMINATES {
-        let (value, _, _) = fold_ordered(node, typ, ctx, options)?;
+        let (value, _, _) = fold_ordered(node, typ, ctx, options, frames)?;
         return Ok(EvalValue::Num(value));
     }
 
@@ -1638,7 +1653,7 @@ fn trace<C>(
     }
 
     if typ == IS_AT_LEAST || typ == DOMINATES {
-        let (value, l, r) = fold_ordered(node, typ, ctx, options)?;
+        let (value, l, r) = fold_ordered(node, typ, ctx, options, frames)?;
         return Ok(TraceNode {
             typ: typ.to_string(),
             value: EvalValue::Num(value),

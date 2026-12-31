@@ -952,13 +952,14 @@ export function normalize(text: string, kind: NormalizeKind): string {
 /**
  * The identity an ordered comparison compares — a member's canonical
  * versionless URI. `tx.UriLiteral` is the kernel-known constant leaf (its
- * `refTo` IS the identity, the way a literal's value is its number); every
- * other node is the caller's, through `resolveRef` — the same division as the
+ * `refTo` IS the identity, the way a literal's value is its number), and a
+ * `tx.VarRef` naming an enclosing loop's variable is the member it's bound to,
+ * as it is everywhere else in the loop's body; every other node is the caller's, through `resolveRef` — the same division as the
  * numeric domain's literals-vs-`resolve`. One that resolves to nothing is an
  * error: two of them would otherwise be the same member, and satisfy
  * `IsAtLeast`.
  */
-function identityOf<C>(comparison: ExprNode, key: string, ctx: C, options: EvalOptions<C> | undefined): string {
+function identityOf<C>(comparison: ExprNode, key: string, ctx: C, options: EvalOptions<C> | undefined, frames: readonly Frame[]): string {
   const node = operand(comparison, key);
   if (node.type === URI_LITERAL) {
     const ref = node.refTo;
@@ -966,6 +967,15 @@ function identityOf<C>(comparison: ExprNode, key: string, ctx: C, options: EvalO
       throw new ExpressionError('UriLiteral is missing refTo');
     }
     return ref;
+  }
+  if (node.type === `${TX}/VarRef` && typeof node.varName === 'string') {
+    const bound = boundValue(frames, node.varName);
+    if (bound !== undefined) {
+      if (!isRef(bound) || bound.ref.length === 0) {
+        throw new ExpressionError(`${comparison.type} operand '${key}' is the loop variable '${node.varName}', whose value is no reference`);
+      }
+      return bound.ref;
+    }
   }
   if (!options?.resolveRef) {
     throw new ExpressionError(`No resolveRef supplied for identity leaf '${node.type}'`);
@@ -993,13 +1003,14 @@ function foldOrdered<C>(
   node: ExprNode,
   ctx: C,
   options: EvalOptions<C> | undefined,
+  frames: readonly Frame[],
 ): { value: number; left: string; right: string } {
   const via = node.viaProperty;
   if (typeof via !== 'string' || via.length === 0) {
     throw new ExpressionError(`${node.type} is missing viaProperty`);
   }
-  const left = identityOf(node, 'compareLeft', ctx, options);
-  const right = identityOf(node, 'compareRight', ctx, options);
+  const left = identityOf(node, 'compareLeft', ctx, options, frames);
+  const right = identityOf(node, 'compareRight', ctx, options, frames);
   const closure = options?.closures?.[via];
   if (!closure) {
     throw new ExpressionError(`No closure supplied for ordering property '${via}'`);
@@ -1148,7 +1159,7 @@ function evalNode<C>(
   }
 
   if (node.type === IS_AT_LEAST || node.type === DOMINATES) {
-    return foldOrdered(node, ctx, options).value;
+    return foldOrdered(node, ctx, options, frames).value;
   }
 
   const listFold = LIST_FOLDS[node.type];
@@ -1380,7 +1391,7 @@ export function explain<C = unknown>(
     }
 
     if (n.type === IS_AT_LEAST || n.type === DOMINATES) {
-      const r = foldOrdered(n, c, options);
+      const r = foldOrdered(n, c, options, frames);
       return { type: n.type, value: r.value, children: [], leftRef: r.left, rightRef: r.right };
     }
 

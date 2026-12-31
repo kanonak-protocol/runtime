@@ -1003,7 +1003,8 @@ private func casedPastIgnorables<S: Sequence>(_ scalars: S) -> Bool where S.Elem
 // MARK: - Ordered comparisons (unchanged from v1)
 
 private func identityOf<C>(
-    _ comparison: ExprNode, _ comparisonType: String, _ key: String, _ ctx: C, _ options: EvalOptions<C>?
+    _ comparison: ExprNode, _ comparisonType: String, _ key: String, _ ctx: C, _ options: EvalOptions<C>?,
+    _ frames: Frames
 ) throws -> String {
     let node = try operand(comparison, comparisonType, key)
     let typ = try nodeType(node)
@@ -1012,6 +1013,12 @@ private func identityOf<C>(
             throw ExpressionError("UriLiteral is missing refTo")
         }
         return s
+    }
+    if typ == "\(tx)/VarRef", let name = node["varName"] as? String, let bound = boundValue(frames, name) {
+        guard case .ref(let member) = bound, !member.isEmpty else {
+            throw ExpressionError("\(comparisonType) operand '\(key)' is the loop variable '\(name)', whose value is no reference")
+        }
+        return member
     }
     guard let resolveRef = options?.resolveRef else {
         throw ExpressionError("No resolveRef supplied for identity leaf '\(typ)'")
@@ -1024,13 +1031,13 @@ private func identityOf<C>(
 }
 
 private func foldOrdered<C>(
-    _ node: ExprNode, _ typ: String, _ ctx: C, _ options: EvalOptions<C>?
+    _ node: ExprNode, _ typ: String, _ ctx: C, _ options: EvalOptions<C>?, _ frames: Frames
 ) throws -> (value: Double, left: String, right: String) {
     guard let via = node["viaProperty"] as? String, !via.isEmpty else {
         throw ExpressionError("\(typ) is missing viaProperty")
     }
-    let left = try identityOf(node, typ, "compareLeft", ctx, options)
-    let right = try identityOf(node, typ, "compareRight", ctx, options)
+    let left = try identityOf(node, typ, "compareLeft", ctx, options, frames)
+    let right = try identityOf(node, typ, "compareRight", ctx, options, frames)
     guard let closure = options?.closures?[via] else {
         throw ExpressionError("No closure supplied for ordering property '\(via)'")
     }
@@ -1151,7 +1158,7 @@ private func go<C>(
     }
 
     if typ == isAtLeastType || typ == dominatesType {
-        return .num(try foldOrdered(node, typ, ctx, options).value)
+        return .num(try foldOrdered(node, typ, ctx, options, frames).value)
     }
 
     if isListFold(typ) {
@@ -1347,7 +1354,7 @@ private func trace<C>(
     }
 
     if typ == isAtLeastType || typ == dominatesType {
-        let r = try foldOrdered(node, typ, ctx, options)
+        let r = try foldOrdered(node, typ, ctx, options, frames)
         return TraceNode(typ, .num(r.value), [], leftRef: r.left, rightRef: r.right)
     }
 
