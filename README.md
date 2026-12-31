@@ -1,41 +1,50 @@
 # Kanonak runtime
 
-The public, open-source runtime stack that every generated Kanonak SDK depends
-on — so the runtime is referenced from a public registry, **never inlined** into
-each generated SDK.
+**Four small open-source libraries that give the same answer in seven languages:** TypeScript, Python, Rust, Go, Java,
+C# and Swift. Use them where two programs, written apart, have to agree on what data is, what a rule says about it, or
+how it travels.
 
-Four libraries, seven languages each (plus a WebAssembly-component build of the
-codec), conformance-verified to produce **byte-identical results** across all
-of them:
+| Library | What you can do with it |
+|---|---|
+| **`kanonak-canonical`** | Give data a fingerprint that doesn't depend on who wrote it down, or in which language. It's the reference implementation of the open specification [`kanonak.org/canonical-form`](https://kanonak.org/canonical-form) (`canonicalFormVersion "1"`) |
+| **`kanonak-expression`** | Write a rule once, as data, and work it out in every language: an expression of `kanonak.org/transformations` and `kanonak.org/math` (`expressionRuntimeVersion "2"`) |
+| **`kanonak-codec`** | Write typed data as JSON and read it back, and fingerprint it, given a schema of its package. It depends on `kanonak-canonical` |
+| **`kanonak-wire`** | Read and write binary messages, with every read checked against the end of the data (`wireFormatVersion "1"`) |
 
-- **`kanonak-canonical`** — the canonical form + content hash; the reference
-  implementation of the open spec [`kanonak.org/canonical-form`](https://kanonak.org/canonical-form)
-  (`canonicalFormVersion "1"`).
-- **`kanonak-codec`** — the generic, ontology-independent codec runtime: builds
-  the canonical input model from typed nodes + an embedded schema,
-  content-addresses it via `kanonak-canonical`, and (de)serializes the
-  normalized-JSON wire form. **Depends on `kanonak-canonical`.**
-- **`kanonak-expression`** — the deterministic expression runtime
-  (`expressionRuntimeVersion "2"`): a tree-walker that folds a
-  `kanonak.org/transformations` + `kanonak.org/math` expression to a number,
-  identically in every language.
-- **`kanonak-wire`** — the binary wire kernel (`wireFormatVersion "1"`): a
-  minimal, allocation-conscious reader/writer for hot-path wire protocols.
-  Where `expression` is declaration → interpretation, `wire` is what generated
-  protocol codecs call into — the declaration compiles away.
+## Try one
 
-These are infrastructure, in the spirit of `serde` / `pydantic` / `jackson`:
-small, dependency-light, and fully determined by the public spec + the public
-conformance vectors in this repo. (The Kanonak **code generator** and platform
-are a separate, commercial concern and are not part of this repo.)
+The same integer written two ways has one fingerprint. In JavaScript, after `npm install @kanonak-protocol/canonical`:
+
+```js
+import { canonicalHash } from '@kanonak-protocol/canonical';
+
+const order = (lit) => ({ subjects: [{ uri: 'example.com/orders@1.0.0/order-1', statements: [
+  { predicate: 'example.com/shop@1.0.0/quantity', value: { lit, datatype: 'kanonak.org/core-xsd/integer' } }] }] });
+
+console.log(canonicalHash(order('0100')) === canonicalHash(order('100'))); // true
+console.log(canonicalHash(order('100')));
+```
+
+And in Python, after `pip install kanonak-canonical`, the same fingerprint:
+
+```python
+from kanonak_canonical import Package, Statement, Subject, TypedScalar, canonical_hash, carrier_of
+
+quantity = TypedScalar(carrier_of("kanonak.org/core-xsd/integer"), "100")
+print(canonical_hash(Package([Subject("example.com/orders@1.0.0/order-1", [
+    Statement("example.com/shop@1.0.0/quantity", quantity)])])))
+```
+
+[The tests they share](#layout) hold every language to the right answers, and [random inputs](./fuzz/README.md) compared
+across all seven on every change find where two disagree.
 
 ## Compatibility
 
 Every member is on `1.x`, and the promise is: **within a major, a newer runtime
-works with code generated against an older one**, in every language, at the
+works with code built against an older one**, in every language, at the
 source and the binary level. So depend on a floor, not a pin. `^1.0.0` in npm
 and Cargo, `>=1.0.0,<2` in pip, `[1.0.0,2.0.0)` in NuGet and Maven, and
-`v1.0.0` in Go all resolve SDKs generated across many releases into one
+`v1.0.0` in Go all resolve packages built across many releases into one
 dependency graph.
 
 - A **minor** adds API or behaviour compatibly; a **patch** fixes without
