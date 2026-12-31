@@ -47,6 +47,16 @@ digits that read back as the same double. **There, a number and its text can has
 hashed as `5`, and the text `"5.0"` as `5.0`. If that matters, pass text. Pass text too for a number with more digits
 than a double holds: it's refused, ending `[unsafe-number]`, unless the JSON reader has already rounded it, as most do.
 
+## A value written at an earlier version (3.3.8)
+
+A codec reads a value written at an earlier compatible version of its schema's package. It finds the class, or the
+member of a closed set, by name, in an index it builds from the schema's table at the first such read and keeps for as
+long as the table lives. So reading one no longer costs a pass over the whole schema (runtime#160).
+
+**Add to a schema's tables before the first read where you can.** An entry added later is still found, since the table
+is indexed again before anything is refused for want of it. One case differs: where a class or member can already be
+read, a newer version of it added later isn't chosen until something is refused and the table is indexed again.
+
 ## Self-contained by design
 
 Carriers come from the schema's datatype URIs, and the resolved foundation URIs

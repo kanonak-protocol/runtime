@@ -374,21 +374,69 @@ function classFor(schema: CodecSchema, typeUri: string): { cls: CodecClass } | {
   const written = coordinateOf(typeUri);
   if (!written?.version) return { error: `no schema for type ${typeUri} [unknown-type]` };
   const key = `${written.publisher}/${written.package_}/${written.name}`;
+  const { version } = written;
 
-  let readable: { cls: CodecClass; version: CoordinateVersion } | undefined;
-  let nearest: CoordinateVersion | undefined;
-  for (const [uri, cls] of Object.entries(schema.classes)) {
-    const c = coordinateOf(uri);
-    if (!c?.version || `${c.publisher}/${c.package_}/${c.name}` !== key) continue;
-    if (isReadableBy(written.version, c.version)) {
-      if (!readable || compareVersions(c.version, readable.version) > 0) readable = { cls, version: c.version };
-    } else if (!nearest || compareVersions(c.version, nearest) > 0) {
-      nearest = c.version;
-    }
-  }
-  if (readable) return { cls: readable.cls };
+  const cls = foundOrReindexed([schema.classes], () => {
+    const readable = newest(entriesNamed(schema.classes, key).filter((e) => isReadableBy(version, e.version)));
+    return readable?.value;
+  });
+  if (cls) return { cls };
+  const nearest = newest(entriesNamed(schema.classes, key));
   if (!nearest) return { error: `no schema for type ${typeUri} [unknown-type]` };
-  return { error: incompatibleVersion(typeUri, written.version, nearest) };
+  return { error: incompatibleVersion(typeUri, version, nearest.version) };
+}
+
+interface VersionedKey {
+  uri: string;
+  version: CoordinateVersion;
+}
+
+interface VersionedEntry<T> extends VersionedKey {
+  value: T;
+}
+
+const keysByName = new WeakMap<object, Map<string, VersionedKey[]>>();
+
+/**
+ * A schema table's entries of one versionless name, in the table's order. The table's keys are parsed once and kept by
+ * name: parsing them all for each value written at an earlier version made a read's cost grow with the schema
+ * (runtime#160). Only keys are kept, so an entry replaced or removed since is read as it stands now.
+ */
+function entriesNamed<T>(table: Record<string, T>, name: string): VersionedEntry<T>[] {
+  let byName = keysByName.get(table);
+  if (!byName) {
+    byName = new Map();
+    for (const uri of Object.keys(table)) {
+      const c = coordinateOf(uri);
+      if (!c?.version) continue;
+      const key = `${c.publisher}/${c.package_}/${c.name}`;
+      const versions = byName.get(key);
+      if (versions) versions.push({ uri, version: c.version });
+      else byName.set(key, [{ uri, version: c.version }]);
+    }
+    keysByName.set(table, byName);
+  }
+  return (byName.get(name) ?? []).flatMap((k) => (Object.hasOwn(table, k.uri) ? [{ ...k, value: table[k.uri]! }] : []));
+}
+
+/**
+ * What `find` gives, and where that is nothing, what it gives once each table indexed before is indexed again: an entry
+ * added to a table after its first read is found before anything is refused for want of it.
+ */
+function foundOrReindexed<R>(tables: object[], find: () => R | undefined): R | undefined {
+  const indexedBefore = tables.filter((table) => keysByName.has(table));
+  const found = find();
+  if (found !== undefined || indexedBefore.length === 0) return found;
+  for (const table of indexedBefore) keysByName.delete(table);
+  return find();
+}
+
+/** The entry of the highest version, the first of equals. */
+function newest<E extends VersionedKey>(entries: E[]): E | undefined {
+  return entries.reduce<E | undefined>(
+    (best, e) => (best && compareVersions(e.version, best.version) <= 0 ? best : e),
+    undefined
+  );
 }
 
 function incompatibleVersion(typeUri: string, w: CoordinateVersion, r: CoordinateVersion): string {
@@ -502,16 +550,18 @@ export function enumMember(schema: CodecSchema, ref: string): EnumMemberMatch | 
   const written = coordinateOf(ref);
   if (!written?.version) return undefined;
   const key = `${written.publisher}/${written.package_}/${written.name}`;
-  let best: (EnumMemberMatch & { version: CoordinateVersion }) | undefined;
-  for (const [enumType, e] of Object.entries(enums)) {
-    for (const [uri, member] of Object.entries(e.members)) {
-      const c = coordinateOf(uri);
-      if (!c?.version || `${c.publisher}/${c.package_}/${c.name}` !== key) continue;
-      if (!isReadableBy(written.version, c.version)) continue;
-      if (!best || compareVersions(c.version, best.version) > 0) best = { enumType, uri, member, version: c.version };
-    }
-  }
-  return best ? { enumType: best.enumType, uri: best.uri, member: best.member } : undefined;
+  const { version } = written;
+  const sets = Object.entries(enums);
+  const best = foundOrReindexed(sets.map(([, e]) => e.members), () =>
+    newest(
+      sets.flatMap(([enumType, e]) =>
+        entriesNamed(e.members, key)
+          .filter((m) => isReadableBy(version, m.version))
+          .map((m) => ({ ...m, enumType }))
+      )
+    )
+  );
+  return best ? { enumType: best.enumType, uri: best.uri, member: best.value } : undefined;
 }
 
 /**

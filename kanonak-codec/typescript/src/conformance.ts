@@ -17,6 +17,9 @@ import {
   refTo,
   serialize,
   toNode,
+  type CodecClass,
+  type CodecEnum,
+  type CodecEnumMember,
   type CodecSchema,
   type CodecNode,
   type KanonakNode,
@@ -528,6 +531,105 @@ console.log(`typed surface: ${typedPass}/${typedTotal} pass`);
     else { totalFails++; console.error(`${relative} write ${c.id}: expected ${c.json}, got ${JSON.stringify(got)}`); }
   }
   console.log(`${relative}: ${pass}/${d.readCases.length + d.writeCases.length} pass`);
+}
+
+// TypeScript only, until the other ports index their schemas too: a value written at an earlier version is found by name
+// (runtime#160), without going through the whole schema for each, and an entry added after the first read is still found.
+{
+  let pass = 0;
+  let total = 0;
+  const check = (label: string, got: unknown, expected: unknown): void => {
+    total++;
+    if (got === expected) pass++;
+    else { totalFails++; console.error(`lookup by name, ${label}: expected ${String(expected)}, got ${String(got)}`); }
+  };
+  const uri = (name: string, version: string): string => `probe.example.com/schema@${version}/${name}`;
+  const thing = (name: string, version = '1.5.0', ancestors: string[] = []): CodecClass =>
+    ({ typeUri: uri(name, version), ancestors, props: {} });
+  const set = (name: string, members: Record<string, CodecEnumMember>): CodecEnum =>
+    ({ typeUri: uri(name, '1.5.0'), members });
+  const schemaOf = (classes: Record<string, CodecClass>, enums?: Record<string, CodecEnum>): CodecSchema =>
+    ({ ...(emb.schema as CodecSchema), classes, enums });
+  const reads = (schema: CodecSchema, name: string, version: string): string => {
+    try {
+      deserialize({ $type: uri(name, version) }, schema);
+      return 'read';
+    } catch (e) {
+      return (e as Error).message.replace(/^.*\[(.*)\]$/s, '$1');
+    }
+  };
+
+  const classes: Record<string, CodecClass> = { [uri('First', '1.5.0')]: thing('First') };
+  const growing = schemaOf(classes);
+  check('a class there from the start', reads(growing, 'First', '1.4.0'), 'read');
+  check('a class not there yet', reads(growing, 'Later', '1.4.0'), 'unknown-type');
+  classes[uri('Later', '1.5.0')] = thing('Later');
+  check('a class added after a read', reads(growing, 'Later', '1.4.0'), 'read');
+  check('a class newer than the schema', reads(growing, 'First', '1.6.0'), 'newer-version');
+  classes[uri('First', '1.7.0')] = thing('First', '1.7.0');
+  check('a newer minor of a class, added after a read', reads(growing, 'First', '1.6.0'), 'read');
+
+  const replaced = uri('Parent', '1.5.0');
+  const isChild = (): boolean => typeMatches({ $type: uri('First', '1.4.0') }, replaced, growing);
+  check('a class before it is replaced', isChild(), false);
+  classes[uri('First', '1.5.0')] = thing('First', '1.5.0', [replaced]);
+  delete classes[uri('First', '1.7.0')];
+  check('a class replaced after a read', isChild(), true);
+  delete classes[uri('Later', '1.5.0')];
+  check('a class removed after a read', reads(growing, 'Later', '1.4.0'), 'unknown-type');
+
+  const members: Record<string, CodecEnumMember> = { [uri('red', '1.5.0')]: { label: 'Red' } };
+  const sets: Record<string, CodecEnum> = { [uri('Colour', '1.5.0')]: set('Colour', members) };
+  const withSets = schemaOf({}, sets);
+  const labelOf = (name: string): string | undefined => enumMember(withSets, uri(name, '1.4.0'))?.member.label;
+  check('a member there from the start', labelOf('red'), 'Red');
+  check('a member not there yet', labelOf('blue'), undefined);
+  members[uri('blue', '1.5.0')] = { label: 'Blue' };
+  check('a member added after a read', labelOf('blue'), 'Blue');
+  sets[uri('Size', '1.5.0')] = set('Size', { [uri('large', '1.5.0')]: { label: 'Large' } });
+  check('a member of a set added after a read', labelOf('large'), 'Large');
+
+  delete members[uri('blue', '1.5.0')];
+  check('a member removed after a read', labelOf('blue'), undefined);
+
+  const versions = ['1.5.0', '1.7.0', '1.6.0'];
+  const parentOf = (version: string): string => uri(`ParentAt${version}`, '1.0.0');
+  const several = schemaOf(
+    Object.fromEntries(versions.map((v) => [uri('First', v), thing('First', v, [parentOf(v)])])),
+    { [uri('Colour', '1.5.0')]: set('Colour', Object.fromEntries(versions.map((v) => [uri('red', v), { label: v }]))) }
+  );
+  check('of several versions of a class, the newest',
+    versions.filter((v) => typeMatches({ $type: uri('First', '1.4.0') }, parentOf(v), several)).join(), '1.7.0');
+  check('of several versions of a member, the newest', enumMember(several, uri('red', '1.4.0'))?.member.label, '1.7.0');
+
+  // Each entry a lookup goes through is asked of its table, so a table that counts what it's asked says how many. The
+  // clock would say so too, and differently on each machine.
+  const SIZE = 500;
+  const READS = 100;
+  const counted = <T extends object>(table: T): { table: T; asked: () => number } => {
+    let asked = 0;
+    const handler: ProxyHandler<T> = {
+      get: (t, k, r) => { asked++; return Reflect.get(t, k, r); },
+      getOwnPropertyDescriptor: (t, k) => { asked++; return Reflect.getOwnPropertyDescriptor(t, k); },
+    };
+    return { table: new Proxy(table, handler), asked: () => asked };
+  };
+  const names = Array.from({ length: SIZE }, (_, i) => `Thing${i}`);
+  const notPerRead = (label: string, asked: number): void =>
+    check(`${label}, ${asked} entries gone through in ${READS} reads of ${SIZE}`, asked < 2 * SIZE + 10 * READS, true);
+
+  const manyClasses = counted(Object.fromEntries(names.map((n) => [uri(n, '1.5.0'), thing(n)])));
+  const large = schemaOf(manyClasses.table);
+  check('every read of a large schema', names.slice(0, READS).every((n) => reads(large, n, '1.4.0') === 'read'), true);
+  notPerRead('classes', manyClasses.asked());
+
+  const manyMembers = counted(Object.fromEntries(names.map((n) => [uri(n, '1.5.0'), { label: n }])));
+  const largeSet = schemaOf({}, { [uri('Set', '1.5.0')]: set('Set', manyMembers.table) });
+  check('every member of a large set',
+    names.slice(0, READS).every((n) => enumMember(largeSet, uri(n, '1.4.0'))?.member.label === n), true);
+  notPerRead('members', manyMembers.asked());
+
+  console.log(`lookup by name (TypeScript only): ${pass}/${total} pass`);
 }
 
 if (totalFails > 0) { console.error(`\n${totalFails} FAILURES`); process.exit(1); }
