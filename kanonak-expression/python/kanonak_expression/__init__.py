@@ -953,7 +953,10 @@ def normalize(text: str, kind: NormalizeKind) -> str:
 # Ordered comparisons (unchanged from v1).
 # ---------------------------------------------------------------------------
 
-def _identity_of(node: ExprNode, ctx: Any, options: Optional[EvalOptions]) -> str:
+def _identity_of(
+    comparison: ExprNode, comparison_type: str, key: str, ctx: Any, options: Optional[EvalOptions]
+) -> str:
+    node = _operand(comparison, comparison_type, key)
     typ = node.get("type")
     if typ == _URI_LITERAL:
         ref = node.get("refTo")
@@ -962,7 +965,12 @@ def _identity_of(node: ExprNode, ctx: Any, options: Optional[EvalOptions]) -> st
         return ref
     if options is None or options.resolve_ref is None:
         raise ExpressionError(f"No resolveRef supplied for identity leaf '{typ}'")
-    return options.resolve_ref(node, ctx)
+    member = options.resolve_ref(node, ctx)
+    if not isinstance(member, str) or not member:
+        raise ExpressionError(
+            f"{comparison_type} operand '{key}' resolves to nothing: resolveRef gave no member URI for '{typ}'"
+        )
+    return member
 
 
 def _fold_ordered(
@@ -971,8 +979,8 @@ def _fold_ordered(
     via = node.get("viaProperty")
     if not isinstance(via, str) or not via:
         raise ExpressionError(f"{typ} is missing viaProperty")
-    left = _identity_of(_operand(node, typ, "compareLeft"), ctx, options)
-    right = _identity_of(_operand(node, typ, "compareRight"), ctx, options)
+    left = _identity_of(node, typ, "compareLeft", ctx, options)
+    right = _identity_of(node, typ, "compareRight", ctx, options)
     closure = None if options is None or options.closures is None else options.closures.get(via)
     if closure is None:
         raise ExpressionError(f"No closure supplied for ordering property '{via}'")

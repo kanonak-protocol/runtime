@@ -1326,7 +1326,8 @@ func operand(node Node, key string) Node {
 	return Node(v)
 }
 
-func identityOf(node Node, ctx interface{}, opts *Options) string {
+func identityOf(comparison Node, key string, ctx interface{}, opts *Options) string {
+	node := operand(comparison, key)
 	if node.Type() == uriLiteral {
 		s, ok := node["refTo"].(string)
 		if !ok || s == "" {
@@ -1337,7 +1338,11 @@ func identityOf(node Node, ctx interface{}, opts *Options) string {
 	if opts == nil || opts.ResolveRef == nil {
 		raise("No resolveRef supplied for identity leaf '%s'", node.Type())
 	}
-	return opts.ResolveRef(node, ctx)
+	member := opts.ResolveRef(node, ctx)
+	if member == "" {
+		raise("%s operand '%s' resolves to nothing: resolveRef gave no member URI for '%s'", comparison.Type(), key, node.Type())
+	}
+	return member
 }
 
 func foldOrdered(node Node, ctx interface{}, opts *Options) (value float64, left, right string) {
@@ -1346,8 +1351,8 @@ func foldOrdered(node Node, ctx interface{}, opts *Options) (value float64, left
 	if !ok || via == "" {
 		raise("%s is missing viaProperty", typ)
 	}
-	left = identityOf(operand(node, "compareLeft"), ctx, opts)
-	right = identityOf(operand(node, "compareRight"), ctx, opts)
+	left = identityOf(node, "compareLeft", ctx, opts)
+	right = identityOf(node, "compareRight", ctx, opts)
 	var closure map[string][]string
 	if opts != nil && opts.Closures != nil {
 		closure = opts.Closures[via]

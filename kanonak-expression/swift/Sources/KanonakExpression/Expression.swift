@@ -1002,7 +1002,10 @@ private func casedPastIgnorables<S: Sequence>(_ scalars: S) -> Bool where S.Elem
 
 // MARK: - Ordered comparisons (unchanged from v1)
 
-private func identityOf<C>(_ node: ExprNode, _ ctx: C, _ options: EvalOptions<C>?) throws -> String {
+private func identityOf<C>(
+    _ comparison: ExprNode, _ comparisonType: String, _ key: String, _ ctx: C, _ options: EvalOptions<C>?
+) throws -> String {
+    let node = try operand(comparison, comparisonType, key)
     let typ = try nodeType(node)
     if typ == uriLiteralType {
         guard let s = node["refTo"] as? String, !s.isEmpty else {
@@ -1013,7 +1016,11 @@ private func identityOf<C>(_ node: ExprNode, _ ctx: C, _ options: EvalOptions<C>
     guard let resolveRef = options?.resolveRef else {
         throw ExpressionError("No resolveRef supplied for identity leaf '\(typ)'")
     }
-    return try resolveRef(node, ctx)
+    let member = try resolveRef(node, ctx)
+    guard !member.isEmpty else {
+        throw ExpressionError("\(comparisonType) operand '\(key)' resolves to nothing: resolveRef gave no member URI for '\(typ)'")
+    }
+    return member
 }
 
 private func foldOrdered<C>(
@@ -1022,8 +1029,8 @@ private func foldOrdered<C>(
     guard let via = node["viaProperty"] as? String, !via.isEmpty else {
         throw ExpressionError("\(typ) is missing viaProperty")
     }
-    let left = try identityOf(try operand(node, typ, "compareLeft"), ctx, options)
-    let right = try identityOf(try operand(node, typ, "compareRight"), ctx, options)
+    let left = try identityOf(node, typ, "compareLeft", ctx, options)
+    let right = try identityOf(node, typ, "compareRight", ctx, options)
     guard let closure = options?.closures?[via] else {
         throw ExpressionError("No closure supplied for ordering property '\(via)'")
     }

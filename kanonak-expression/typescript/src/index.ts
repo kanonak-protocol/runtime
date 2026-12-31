@@ -954,9 +954,12 @@ export function normalize(text: string, kind: NormalizeKind): string {
  * versionless URI. `tx.UriLiteral` is the kernel-known constant leaf (its
  * `refTo` IS the identity, the way a literal's value is its number); every
  * other node is the caller's, through `resolveRef` — the same division as the
- * numeric domain's literals-vs-`resolve`.
+ * numeric domain's literals-vs-`resolve`. One that resolves to nothing is an
+ * error: two of them would otherwise be the same member, and satisfy
+ * `IsAtLeast`.
  */
-function identityOf<C>(node: ExprNode, ctx: C, options: EvalOptions<C> | undefined): string {
+function identityOf<C>(comparison: ExprNode, key: string, ctx: C, options: EvalOptions<C> | undefined): string {
+  const node = operand(comparison, key);
   if (node.type === URI_LITERAL) {
     const ref = node.refTo;
     if (typeof ref !== 'string' || ref.length === 0) {
@@ -967,7 +970,11 @@ function identityOf<C>(node: ExprNode, ctx: C, options: EvalOptions<C> | undefin
   if (!options?.resolveRef) {
     throw new ExpressionError(`No resolveRef supplied for identity leaf '${node.type}'`);
   }
-  return options.resolveRef(node, ctx);
+  const member: unknown = options.resolveRef(node, ctx);
+  if (typeof member !== 'string' || member.length === 0) {
+    throw new ExpressionError(`${comparison.type} operand '${key}' resolves to nothing: resolveRef gave no member URI for '${node.type}'`);
+  }
+  return member;
 }
 
 /**
@@ -991,8 +998,8 @@ function foldOrdered<C>(
   if (typeof via !== 'string' || via.length === 0) {
     throw new ExpressionError(`${node.type} is missing viaProperty`);
   }
-  const left = identityOf(operand(node, 'compareLeft'), ctx, options);
-  const right = identityOf(operand(node, 'compareRight'), ctx, options);
+  const left = identityOf(node, 'compareLeft', ctx, options);
+  const right = identityOf(node, 'compareRight', ctx, options);
   const closure = options?.closures?.[via];
   if (!closure) {
     throw new ExpressionError(`No closure supplied for ordering property '${via}'`);
