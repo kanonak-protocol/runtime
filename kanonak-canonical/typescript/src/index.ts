@@ -4,10 +4,10 @@
  * `canonicalFormVersion "1"`), verified byte-for-byte against the shared golden
  * vectors. The identity primitive every generated SDK content-addresses through.
  *
- * The per-carrier lexical functions and the `canonicalScalarLexical` dispatch
- * are INTERNAL implementation detail (the spec + golden vectors are the contract
- * a re-implementer follows); they stay exported from `./Datatypes.js` for tests.
- * The integer and decimal ones are public, as every other port's are, since a
+ * `canonicalScalarLexical` is public, as every other port's is, since a program
+ * that receives a value checks that it's one its datatype can hold by the same
+ * rule the content hash refuses it by (runtime#168). Most of the per-carrier
+ * functions it calls stay internal. The integer and decimal ones are public, since a
  * codec reading a value from JSON checks its lexical form with them (runtime#54).
  * So are the hexBinary and base64Binary ones, since a program reading a binary
  * value's bytes canonicalizes it first, so its decoder only ever sees the one
@@ -21,6 +21,7 @@ export {
   canonicalDecimal,
   canonicalHexBinary,
   canonicalBase64,
+  canonicalScalarLexical,
 } from './Datatypes.js';
 export {
   parseCoordinate,

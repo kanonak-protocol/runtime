@@ -4,8 +4,7 @@
  * -> canonical form + content hash). Run: `npm run conformance`.
  */
 import { readFileSync } from 'node:fs';
-import { canonicalForm, canonicalHash, canonicalBase64, canonicalHexBinary } from './index.js';
-import { canonicalScalarLexical, Carrier } from './Datatypes.js';
+import { canonicalForm, canonicalHash, canonicalBase64, canonicalHexBinary, canonicalScalarLexical, Carrier } from './index.js';
 import {
   parseCoordinate,
   parsePackageCoordinate,
